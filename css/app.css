@@ -154,3 +154,13 @@ pre.summary { white-space: pre-wrap; background: #fff; border: 1px solid var(--l
 .btn.primary:focus-visible, .btn:focus-visible, .pin-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .btn.primary { box-shadow: 0 1px 0 rgba(10,37,64,.25); }
 .btn.big { border-radius: 8px; }
+
+/* Green-led update: light bars beside the app title, green accent on survey cards */
+.bars { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-right: 6px; }
+.bars i { display: block; height: 5px; border-radius: 999px; background: var(--accent); }
+.bars i:nth-child(1) { width: 20px; } .bars i:nth-child(2) { width: 7px; background: #5cb0ee; } .bars i:nth-child(3) { width: 13px; }
+.bars i:nth-child(4) { width: 26px; } .bars i:nth-child(5) { width: 6px; background: #5cb0ee; } .bars i:nth-child(6) { width: 12px; }
+.project { border-left: 4px solid var(--accent); }
+.menu-item { border-left: 4px solid var(--accent); }
+.list-block h3 { font-family: var(--head); }
+.gap-top.muted, .muted.small.center { color: var(--muted); }

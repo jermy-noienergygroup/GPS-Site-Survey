@@ -1,6 +1,6 @@
 // Offline support: the app opens with no signal, and map tiles you have already viewed stay cached.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const APP_CACHE = `gss-app-${VERSION}`;
 const TILE_CACHE = 'gss-tiles';
 const MAX_TILES = 3000;
