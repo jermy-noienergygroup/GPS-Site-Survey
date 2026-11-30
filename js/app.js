@@ -255,7 +255,7 @@ function initMap() {
   });
   baseSat.addTo(map);
   pinLayer = L.layerGroup().addTo(map);
-  accCircle = L.circle([0, 0], { radius: 1, color: '#1f6feb', weight: 1, fillOpacity: 0.12, interactive: false });
+  accCircle = L.circle([0, 0], { radius: 1, color: '#0071bc', weight: 1, fillOpacity: 0.12, interactive: false });
   meMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 1000 });
 
   const Ctl = L.Control.extend({

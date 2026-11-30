@@ -1,13 +1,13 @@
 // Offline support: the app opens with no signal, and map tiles you have already viewed stay cached.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const APP_CACHE = `gss-app-${VERSION}`;
 const TILE_CACHE = 'gss-tiles';
 const MAX_TILES = 3000;
 
 const APP_FILES = [
   './', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/pdf.js', './js/vendor/pdf-lib.esm.min.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png',
+  './icons/icon-192.png', './icons/icon-512.png', './assets/noi-mark-on-dark.svg',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
 ];
