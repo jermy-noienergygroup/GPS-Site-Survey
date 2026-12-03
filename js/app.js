@@ -1,6 +1,7 @@
 import {
-  newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, summaryText, toCSV, toKML,
-  matchPhotos, readExif, fmtTime, safeFileName, styleName,
+  newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
+  matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
+  clampHeads, oddText, plural, LAMPS, assignPhotos,
 } from './logic.js';
 
 const KEY = 'gss.projects.v1';
@@ -13,6 +14,8 @@ let cur = null; // current project
 
 function load() {
   try { projects = JSON.parse(localStorage.getItem(KEY)) || []; } catch { projects = []; }
+  if (!Array.isArray(projects)) projects = [];
+  projects = projects.filter((p) => p && p.id).map(migrateProject);
 }
 function save() {
   try {
@@ -56,6 +59,38 @@ function askText(title, placeholder = '', value = '') {
     $('#dlg-no').onclick = () => done(null);
     $('#dlg-ok').onclick = () => done(inp.value.trim() || null);
     inp.onkeydown = (e) => { if (e.key === 'Enter') done(inp.value.trim() || null); };
+  });
+}
+
+// New style: name, heads per unit, lamp type. Heads and lamp are pre-filled from the name as you type.
+function styleDialog() {
+  return new Promise((resolve) => {
+    const d = $('#dialog');
+    let heads = 1;
+    let lamp = '';
+    let touched = false;
+    d.innerHTML = `<div class="box"><h3>New fixture or pole style</h3>
+      <input type="text" id="dlg-in" placeholder="e.g. 38ft pole 2 Head LED" autocomplete="off">
+      <div class="sr-ctrl" style="margin-bottom:12px"><span class="muted small">Heads</span>
+        <button class="step sm" id="dlg-hm">−</button><b class="hv" id="dlg-h">1</b><button class="step sm" id="dlg-hp">+</button>
+        <span class="seg tight" id="dlg-lamp">${LAMPS.map((l) => `<button data-l="${l}">${l}</button>`).join('')}</span></div>
+      <div class="btns"><button class="btn" id="dlg-no">Cancel</button><button class="btn primary" id="dlg-ok">Add</button></div></div>`;
+    d.hidden = false;
+    const inp = $('#dlg-in');
+    const paint = () => {
+      $('#dlg-h').textContent = heads;
+      d.querySelectorAll('#dlg-lamp button').forEach((b) => b.classList.toggle('on', b.dataset.l === lamp));
+    };
+    setTimeout(() => inp.focus(), 50);
+    inp.oninput = () => { if (!touched) { ({ heads, lamp } = guessStyleMeta(inp.value)); paint(); } };
+    $('#dlg-hm').onclick = () => { touched = true; heads = clampHeads(heads - 1); paint(); };
+    $('#dlg-hp').onclick = () => { touched = true; heads = clampHeads(heads + 1); paint(); };
+    d.querySelectorAll('#dlg-lamp button').forEach((b) => { b.onclick = () => { touched = true; lamp = lamp === b.dataset.l ? '' : b.dataset.l; paint(); }; });
+    const done = (v) => { d.hidden = true; d.innerHTML = ''; resolve(v); };
+    $('#dlg-no').onclick = () => done(null);
+    const ok = () => { const name = inp.value.trim(); if (name) done({ name, heads, lamp }); else inp.focus(); };
+    $('#dlg-ok').onclick = ok;
+    inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
   });
 }
 
@@ -104,11 +139,33 @@ function renderProjects() {
   const sorted = [...projects].sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
   list.innerHTML = sorted.length ? sorted.map((p) => {
     const fixtures = p.pins.reduce((a, x) => a + pinQty(x), 0);
+    const heads = p.pins.reduce((a, x) => a + pinHeads(p, x), 0);
+    const warn = p.changesSinceBackup > 0 && p.pins.length
+      ? `<span class="warn small">Not backed up: ${plural(p.changesSinceBackup, 'change')}</span>` : '';
     return `<button class="project" data-id="${p.id}"><b>${esc(p.name)}</b>
-      <span class="muted small">${p.pins.length} pins, ${fixtures} fixtures · started ${new Date(p.created).toLocaleDateString()}</span></button>`;
+      <span class="muted small">${plural(p.pins.length, 'pin')}, ${fixtures}pcs, ${plural(heads, 'head')} · started ${new Date(p.created).toLocaleDateString()}</span>${warn}</button>`;
   }).join('') : '<p class="muted center gap-top">No surveys yet.</p>';
   list.querySelectorAll('.project').forEach((b) => { b.onclick = () => openSurvey(b.dataset.id); });
   show('view-projects');
+  renderStorageStatus();
+}
+
+async function renderStorageStatus() {
+  const el = $('#storage-status');
+  if (!el) return;
+  let persisted = null;
+  let used = '';
+  try { if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted(); } catch { persisted = null; }
+  try {
+    const bytes = new Blob([localStorage.getItem(KEY) || '']).size;
+    used = `${bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB'} of about 5 MB used`;
+  } catch { used = ''; }
+  el.className = `storage small ${persisted ? 'ok' : 'warn'}`;
+  el.textContent = persisted === true
+    ? `Storage: kept permanently on this phone. ${used}.`
+    : persisted === false
+      ? `Storage: the phone may clear it if space runs low. Install the app to your home screen and keep backups. ${used}.`
+      : `Storage: unknown on this browser. Keep backups. ${used}.`;
 }
 $('#btn-new-project').onclick = () => openSetup(null);
 $('#btn-restore').onclick = () => $('#file-restore').click();
@@ -120,8 +177,10 @@ $('#file-restore').onchange = async (e) => {
     const data = JSON.parse(await f.text());
     const incoming = Array.isArray(data) ? data : [data];
     let n = 0;
-    for (const p of incoming) {
-      if (!p || !p.id || !Array.isArray(p.pins) || !Array.isArray(p.styles)) continue;
+    for (const raw of incoming) {
+      if (!raw || !raw.id || !Array.isArray(raw.pins) || !Array.isArray(raw.styles)) continue;
+      const p = migrateProject(raw);
+      p.changesSinceBackup = 0;
       const i = projects.findIndex((x) => x.id === p.id);
       if (i >= 0) {
         if (!(await confirmBox(`"${p.name}" already exists on this phone. Replace it with the backup?`, 'Replace'))) continue;
@@ -159,9 +218,29 @@ function usedStyleIds(p) {
 function renderSetupChips() {
   const used = usedStyleIds(setupDraft.editing);
   const usedLots = new Set(setupDraft.editing ? setupDraft.editing.pins.map((x) => x.lot) : []);
-  $('#setup-styles').innerHTML = setupDraft.styles.map((s, i) => `<span class="chip"><span class="dot" style="background:${s.color || '#999'}"></span>
-    ${esc(s.name)}${used.has(s.id) ? '' : `<button class="x" data-si="${i}" aria-label="Remove">×</button>`}</span>`).join('') ||
-    '<span class="muted small">No styles yet. Add the ones you expect, like "Shoebox head" or "Wall pack".</span>';
+  $('#setup-styles').innerHTML = setupDraft.styles.map((s, i) => `<div class="style-row">
+      <div class="sr-top"><span class="dot" style="background:${s.color || '#9aa5ae'}"></span>
+        <button class="sr-name" data-rn="${i}">${esc(s.name)}</button>
+        ${used.has(s.id) ? '' : `<button class="x" data-si="${i}" aria-label="Remove">×</button>`}</div>
+      <div class="sr-ctrl"><span class="muted small">Heads</span>
+        <button class="step sm" data-hm="${i}">−</button><b class="hv">${s.heads}</b><button class="step sm" data-hp="${i}">+</button>
+        <span class="seg tight">${LAMPS.map((l) => `<button data-lamp="${i}|${l}" class="${s.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span>
+      </div>
+      ${s.headsGuessed ? '<div class="small warn">Guessed from the name. Check heads and lamp, then save.</div>' : ''}
+    </div>`).join('') ||
+    '<span class="muted small">No styles yet. Add the ones you expect, like "2 Head LED pole" or "Wall pack". Heads and lamp type are filled in from the name when possible.</span>';
+  document.querySelectorAll('[data-hm]').forEach((b) => { b.onclick = () => { const st = setupDraft.styles[+b.dataset.hm]; st.heads = clampHeads(st.heads - 1); renderSetupChips(); }; });
+  document.querySelectorAll('[data-hp]').forEach((b) => { b.onclick = () => { const st = setupDraft.styles[+b.dataset.hp]; st.heads = clampHeads(st.heads + 1); renderSetupChips(); }; });
+  document.querySelectorAll('[data-lamp]').forEach((b) => {
+    b.onclick = () => { const [i, l] = b.dataset.lamp.split('|'); const st = setupDraft.styles[+i]; st.lamp = st.lamp === l ? '' : l; renderSetupChips(); };
+  });
+  document.querySelectorAll('[data-rn]').forEach((b) => {
+    b.onclick = async () => {
+      const st = setupDraft.styles[+b.dataset.rn];
+      const name = await askText('Rename style', '', st.name);
+      if (name && !setupDraft.styles.some((x) => x !== st && x.name.toLowerCase() === name.toLowerCase())) { st.name = name; renderSetupChips(); }
+    };
+  });
   $('#setup-lots').innerHTML = setupDraft.lots.map((l, i) => `<span class="chip">${esc(l)}${usedLots.has(l) ? '' :
     `<button class="x" data-li="${i}" aria-label="Remove">×</button>`}</span>`).join('') ||
     '<span class="muted small">None: everything goes under "Main lot".</span>';
@@ -174,7 +253,7 @@ function setupAddStyle() {
   // Allow pasting several, comma separated.
   for (const part of inp.value.split(',')) {
     const n = part.trim();
-    if (n && !setupDraft.styles.some((s) => s.name.toLowerCase() === n.toLowerCase())) setupDraft.styles.push({ id: null, name: n });
+    if (n && !setupDraft.styles.some((s) => s.name.toLowerCase() === n.toLowerCase())) setupDraft.styles.push({ id: null, name: n, ...guessStyleMeta(n) });
   }
   inp.value = '';
   inp.focus();
@@ -207,16 +286,22 @@ $('#setup-save').onclick = () => {
     p.name = name;
     const keep = setupDraft.styles.filter((s) => s.id).map((s) => s.id);
     p.styles = p.styles.filter((s) => keep.includes(s.id));
-    setupDraft.styles.filter((s) => !s.id).forEach((s) => addStyle(p, s.name));
+    for (const d of setupDraft.styles.filter((x) => x.id)) {
+      const st = p.styles.find((x) => x.id === d.id);
+      Object.assign(st, { name: d.name, heads: clampHeads(d.heads), lamp: d.lamp || '' });
+      delete st.headsGuessed;
+    }
+    setupDraft.styles.filter((s) => !s.id).forEach((s) => addStyle(p, s.name, { heads: s.heads, lamp: s.lamp }));
     p.lots = p.lots.filter((l) => setupDraft.lots.includes(l));
     setupDraft.lots.forEach((l) => addLot(p, l));
     if (!p.lots.length) addLot(p, 'Main lot');
     if (!p.lots.includes(p.curLot)) p.curLot = p.lots[0];
     p.updated = Date.now();
+    p.changesSinceBackup = (p.changesSinceBackup || 0) + 1;
     save();
     openSurvey(p.id);
   } else {
-    const p = newProject(name, setupDraft.styles.map((s) => s.name), setupDraft.lots);
+    const p = newProject(name, setupDraft.styles.map((s) => ({ name: s.name, heads: s.heads, lamp: s.lamp })), setupDraft.lots);
     p.updated = Date.now();
     projects.push(p);
     save();
@@ -347,7 +432,9 @@ function pinIcon(pin) {
 }
 
 function popupHtml(pin) {
+  const heads = pinHeads(cur, pin);
   return `<b>#${pin.n}</b> · ${esc(pin.lot)}<br>${esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
+    `${heads !== pinQty(pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
     `${pin.watt ? `<br>${esc(pin.watt)}` : ''}${pin.height ? `<br>Height ${esc(pin.height)}` : ''}` +
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
     `${pin.photos && pin.photos.length ? `<br>📷 ${pin.photos.map((p) => esc(p.name)).join(', ')}` : pin.photoFlag ? '<br>📷 photo taken' : ''}` +
@@ -364,8 +451,9 @@ function drawPins() {
     }
   }
   const n = cur.pins.length;
-  const f = cur.pins.reduce((a, p) => a + pinQty(p), 0);
-  $('#pin-count').textContent = `${n} pins · ${f} fixtures`;
+  const h = cur.pins.reduce((a, p) => a + pinHeads(cur, p), 0);
+  $('#pin-count').textContent = `${plural(n, 'pin')} · ${plural(h, 'head')}`;
+  $('#survey-menu').classList.toggle('dot', cur.changesSinceBackup > 0 && n > 0);
 }
 
 // ---------------- Survey screen ----------------
@@ -383,7 +471,11 @@ function openSurvey(id) {
   }
   updateGpsUi();
 }
-$('#survey-back').onclick = () => { closeSheet(); renderProjects(); };
+$('#survey-back').onclick = () => {
+  closeSheet();
+  if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Export and backup)`, 4000);
+  renderProjects();
+};
 
 $('#lot-chip').onclick = async () => {
   const v = await chooseFrom('Pins go to which lot?', [
@@ -405,6 +497,7 @@ $('#lot-chip').onclick = async () => {
 
 function touch() {
   cur.updated = Date.now();
+  cur.changesSinceBackup = (cur.changesSinceBackup || 0) + 1;
   save();
 }
 
@@ -413,7 +506,7 @@ $('#btn-pin').onclick = () => {
   // Snapshot the position at the moment of the tap.
   const draft = {
     id: null, lat: fix.lat, lng: fix.lng, acc: fix.acc, t: Date.now(), lot: cur.curLot,
-    items: [], watt: '', height: '', cond: '', notes: '', photoFlag: false,
+    items: [], watt: '', height: '', cond: '', notes: '', photoFlag: false, odd: null,
   };
   openPinSheet(draft);
 };
@@ -443,7 +536,7 @@ function openPinSheet(pin) {
       ${lowAcc && isNew ? `<p class="small" style="color:var(--red);margin-top:0">Low accuracy (±${accFt} ft). You can move this pin on the map afterward.</p>` : ''}
       <div id="ps-grid" class="style-grid"></div>
       <div id="ps-picked" class="picked"></div>
-      <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || draft.photoFlag ? 'open' : ''}>
+      <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || draft.photoFlag || (draft.odd && draft.odd.q) ? 'open' : ''}>
         <summary>More details</summary>
         <div class="inner">
           <label class="field">Wattage / lamp
@@ -454,6 +547,11 @@ function openPinSheet(pin) {
             <input type="text" id="ps-height" value="${esc(draft.height)}" placeholder="e.g. 25ft" autocomplete="off">
             <div class="seg" id="ps-height-recent"></div>
           </label>
+          <div class="field">Heads with a different lamp
+            <div class="muted small" style="font-weight:400">For example 1 MH head on an LED pole</div>
+            <div class="row" style="align-items:center"><button class="step" id="ps-odd-m">−</button><b class="qty" id="ps-odd-q">${draft.odd ? draft.odd.q : 0}</b><button class="step" id="ps-odd-p">+</button>
+              <span class="seg tight" id="ps-odd-lamp">${LAMPS.map((l) => `<button data-l="${l}" class="${draft.odd && draft.odd.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+          </div>
           <div class="field">Condition
             <div class="seg" id="ps-cond">${['Working', 'Out', 'Damaged'].map((c) => `<button data-c="${c}" class="${draft.cond === c ? 'on' : ''}">${c}</button>`).join('')}</div>
           </div>
@@ -476,6 +574,24 @@ function openPinSheet(pin) {
   $('#ps-height').oninput = (e) => { draft.height = e.target.value; };
   $('#ps-notes').oninput = (e) => { draft.notes = e.target.value; updateSaveBtn(); };
   $('#ps-photo').onchange = (e) => { draft.photoFlag = e.target.checked; };
+  const renderOdd = () => {
+    $('#ps-odd-q').textContent = draft.odd ? draft.odd.q : 0;
+    $('#ps-odd-lamp').querySelectorAll('button').forEach((x) => x.classList.toggle('on', !!(draft.odd && draft.odd.lamp === x.dataset.l)));
+  };
+  const maxOdd = () => Math.max(0, pinHeads(cur, draft));
+  const setOdd = (q, lamp) => {
+    q = Math.max(0, Math.min(q, maxOdd()));
+    if (!q) { draft.odd = null; renderOdd(); return; }
+    const base = draft.items.length ? styleById(cur, draft.items[0].s) : null;
+    const guess = lamp || (draft.odd && draft.odd.lamp) || (base && base.lamp === 'LED' ? 'MH' : base && base.lamp === 'MH' ? 'LED' : '');
+    draft.odd = { q, lamp: guess };
+    renderOdd();
+  };
+  $('#ps-odd-m').onclick = () => setOdd((draft.odd ? draft.odd.q : 0) - 1);
+  $('#ps-odd-p').onclick = () => { if (!draft.items.length) { toast('Pick a style first'); return; } setOdd((draft.odd ? draft.odd.q : 0) + 1); };
+  $('#ps-odd-lamp').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { if (!draft.odd) setOdd(1, b.dataset.l); else { draft.odd.lamp = b.dataset.l; renderOdd(); } };
+  });
   $('#ps-cond').querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
       draft.cond = draft.cond === b.dataset.c ? '' : b.dataset.c;
@@ -521,13 +637,14 @@ function renderStylePicker() {
   const counts = new Map(draft.items.map((it) => [it.s, it.q]));
   $('#ps-grid').innerHTML = cur.styles.map((s) => {
     const q = counts.get(s.id);
-    return `<button class="style-btn ${q ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}">${esc(s.name)}${q ? `<span class="badge">${q}</span>` : ''}</button>`;
+    const meta = [s.heads > 1 ? `${s.heads} heads` : '', s.lamp].filter(Boolean).join(' · ');
+    return `<button class="style-btn ${q ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}">${esc(s.name)}${meta ? `<small>${esc(meta)}</small>` : ''}${q ? `<span class="badge">${q}</span>` : ''}</button>`;
   }).join('') + '<button class="style-btn add" id="ps-newstyle">+ New style</button>';
   $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => bump(b.dataset.s, 1); });
   $('#ps-newstyle').onclick = async () => {
-    const name = await askText('New fixture or pole style', 'e.g. Double-head shoebox');
-    if (!name) return;
-    const s = addStyle(cur, name);
+    const def = await styleDialog();
+    if (!def) return;
+    const s = addStyle(cur, def.name, def);
     touch();
     bump(s.id, 1);
   };
@@ -543,6 +660,12 @@ function bump(styleId, d) {
   const it = draft.items.find((x) => x.s === styleId);
   if (it) it.q += d; else if (d > 0) draft.items.push({ s: styleId, q: d });
   draft.items = draft.items.filter((x) => x.q > 0);
+  if (draft.odd) {
+    const max = pinHeads(cur, draft);
+    if (!max) draft.odd = null; else draft.odd.q = Math.min(draft.odd.q, max);
+    const q = $('#ps-odd-q');
+    if (q) q.textContent = draft.odd ? draft.odd.q : 0;
+  }
   renderStylePicker();
   updateSaveBtn();
 }
@@ -608,7 +731,8 @@ $('#survey-menu').onclick = () => {
     <div class="scroll pad">
       <button class="menu-item" id="m-list">List and totals<small>Counts by lot, every pin, tap to edit</small></button>
       <button class="menu-item" id="m-photos">Match photos<small>Link camera-roll photos to pins by time and location</small></button>
-      <button class="menu-item" id="m-export">Export and backup<small>Summary text, KML for Google Earth, CSV, backup file</small></button>
+      <button class="menu-item" id="m-export">Export and backup<small>Map PDF, summary text, KML, CSV, backup file</small>
+        ${cur.changesSinceBackup > 0 && cur.pins.length ? `<small class="warn">${plural(cur.changesSinceBackup, 'change')} since the last backup</small>` : ''}</button>
       <button class="menu-item" id="m-setup">Edit survey<small>Name, styles, lots, delete</small></button>
     </div>`);
   $('#m-close').onclick = closeSheet;
@@ -629,7 +753,7 @@ function openList() {
       <pre class="summary">${esc(totalsPart)}</pre>
       <h3>Pins (${pins.length})</h3>
       ${pins.map((p) => `<button class="pin-row" data-id="${p.id}"><b>#${p.n}</b> ${esc(pinItemsText(cur, p) || 'note only')}
-        <div class="t">${esc(p.lot)} · ${fmtTime(p.t)}${p.cond ? ' · ' + esc(p.cond) : ''}${p.watt ? ' · ' + esc(p.watt) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}${p.photos && p.photos.length ? ' · 📷' + p.photos.length : p.photoFlag ? ' · 📷?' : ''}</div></button>`).join('')}
+        <div class="t">${esc(p.lot)} · ${fmtTime(p.t)}${p.cond ? ' · ' + esc(p.cond) : ''}${p.watt ? ' · ' + esc(p.watt) : ''}${p.odd && p.odd.q ? ' · mixed: ' + esc(oddText(cur, p)) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}${p.photos && p.photos.length ? ' · 📷' + p.photos.length : p.photoFlag ? ' · 📷?' : ''}</div></button>`).join('')}
     </div>`);
   $('#l-close').onclick = closeSheet;
   $('#sheet').querySelectorAll('.pin-row').forEach((b) => {
@@ -731,6 +855,41 @@ function canShareFiles() {
   } catch { return false; }
 }
 
+// Photos picked for the PDF are kept only in memory, for the current survey, until the app closes.
+let pdfPhotos = { projectId: null, list: [] };
+let pdfBase = 'sat';
+
+function pdfPhotoStatus() {
+  const list = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
+  if (!list.length) return 'No photos chosen. Pick this survey\'s photos to show them on the map and on photo pages.';
+  const linked = list.filter((p) => p.how === 'linked earlier').length;
+  const matched = list.filter((p) => p.pinId && p.how !== 'linked earlier').length;
+  const none = list.length - linked - matched;
+  const gps = list.filter((p) => Number.isFinite(p.lat)).length;
+  return `${plural(list.length, 'photo')}: ${linked} linked earlier, ${matched} matched by time or GPS, ${none} not matched. ${gps} have GPS.`;
+}
+
+async function readPhotoMeta(files) {
+  const out = [];
+  for (const f of files) {
+    let ex = {};
+    try { ex = readExif(await f.slice(0, 256 * 1024).arrayBuffer()); } catch { ex = {}; }
+    out.push({ name: f.name, t: ex.t ?? f.lastModified, fromFile: ex.t === undefined, lat: ex.lat, lng: ex.lng, file: f });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+$('#file-pdf-photos').onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length || !cur) return;
+  toast('Reading photos…', 10000);
+  const meta = await readPhotoMeta(files);
+  pdfPhotos = { projectId: cur.id, list: assignPhotos(meta, cur).map((m, i) => ({ ...m, file: meta[i].file })) };
+  toast(`${plural(files.length, 'photo')} ready for the PDF`);
+  openExport();
+};
+
 function openExport() {
   const shareOk = canShareFiles();
   const rows = [
@@ -743,6 +902,9 @@ function openExport() {
     <div class="scroll pad">
       <div class="list-block"><b>Map PDF</b><div class="muted small">Site map with numbered pins, lots, legend and scale, plus the summary</div>
         <div class="seg" id="x-base"><button data-b="sat" class="on">Satellite</button><button data-b="street">Street map</button></div>
+        <div class="pdf-photos"><div id="x-photo-status" class="small">${pdfPhotoStatus()}</div>
+          <div class="row"><button class="btn" id="x-photos" style="flex:1">${pdfPhotos.list.length ? 'Choose different photos' : 'Add photos from camera roll'}</button>
+          ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div></div>
         <div class="row"><button class="btn primary" data-pdf="dl" style="flex:1">Download PDF</button>
         ${shareOk ? '<button class="btn" data-pdf="sh" style="flex:1">Share PDF</button>' : ''}</div></div>
       <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>
@@ -754,7 +916,15 @@ function openExport() {
       <pre class="summary">${esc(summaryText(cur))}</pre>
     </div>`);
   $('#x-close').onclick = closeSheet;
-  const markBackup = (k) => { if (k === 'json') { cur.lastBackup = Date.now(); touch(); } };
+  const markBackup = (k) => {
+    if (k !== 'json') return;
+    cur.lastBackup = Date.now();
+    cur.changesSinceBackup = 0;
+    save();
+    drawPins();
+  };
+  $('#x-photos').onclick = () => $('#file-pdf-photos').click();
+  if ($('#x-photos-clear')) $('#x-photos-clear').onclick = () => { pdfPhotos = { projectId: cur.id, list: [] }; openExport(); };
   $('#sheet').querySelectorAll('[data-dl]').forEach((b) => { b.onclick = () => { download(fileFor(b.dataset.dl)); markBackup(b.dataset.dl); }; });
   $('#sheet').querySelectorAll('[data-sh]').forEach((b) => {
     b.onclick = async () => {
@@ -762,7 +932,7 @@ function openExport() {
       if (await share(f)) markBackup(b.dataset.sh); else { toast('Sharing not available, downloading instead'); download(f); markBackup(b.dataset.sh); }
     };
   });
-  let pdfBase = 'sat';
+  $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.b === pdfBase));
   $('#x-base').querySelectorAll('button').forEach((b) => {
     b.onclick = () => { pdfBase = b.dataset.b; $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
   });
@@ -773,7 +943,8 @@ function openExport() {
       btns.forEach((x) => { x.disabled = true; });
       try {
         const { buildMapPdf } = await import('./pdf.js');
-        const bytes = await buildMapPdf(cur, { base: pdfBase, onProgress: (m) => toast(m, 20000) });
+        const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
+        const bytes = await buildMapPdf(cur, { base: pdfBase, photos, onProgress: (m) => toast(m, 20000) });
         const f = { name: `${safeFileName(cur.name)}-map-${new Date().toISOString().slice(0, 10)}.pdf`, type: 'application/pdf', bytes };
         toast('PDF ready');
         if (b.dataset.pdf === 'sh' && await share(f)) return;

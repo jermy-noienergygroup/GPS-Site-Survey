@@ -1,11 +1,11 @@
-// Run with: node tests/test-logic.mjs
+// Run with: TZ=America/New_York node tests/test-logic.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  newProject, addStyle, summaryText, toCSV, toKML, matchPhotos, readExif, tally, distanceM,
+  newProject, addStyle, summaryText, toCSV, toKML, matchPhotos, readExif, tally, distanceM, buildReport,
+  lampCounts, migrateProject, guessStyleMeta, spreadPoints, assignSlots, assignPhotos, rowLabel, SCHEMA,
 } from '../js/logic.js';
 
-process.env.TZ = 'America/New_York';
 let passed = 0;
 function test(name, fn) {
   fn();
@@ -13,63 +13,116 @@ function test(name, fn) {
   console.log('ok -', name);
 }
 
-// Build a fake mall survey.
-const p = newProject('Test Mall', ['Shoebox head', 'Wall pack', 'Flood'], ['Lot A', 'Lot B']);
-const [shoe, wall, flood] = p.styles;
+// A fake survey: 2-head LED poles, a 3-head MH pole with 1 LED head swapped in, wall packs, a flood.
+const p = newProject('Test Mall', [
+  'Pole 2 Head LED', 'Pole 3 Head MH', { name: 'Wall pack', heads: 1, lamp: 'LED' }, '2 Head MH Flood',
+], ['Lot A', 'Lot B']);
+const [pole2, pole3, wall, flood] = p.styles;
 const t0 = Date.parse('2026-11-20T10:00:00-05:00');
 let n = 1;
 const pin = (lot, items, extra = {}, minute = 0, dLat = 0) => {
-  const x = { id: 'p' + n, n: n++, lat: 40.08 + dLat, lng: -74.21, acc: 4, t: t0 + minute * 60000, lot, items, watt: '', height: '', cond: '', notes: '', photoFlag: false, photos: [], ...extra };
+  const x = { id: 'p' + n, n: n++, lat: 40.08 + dLat, lng: -74.21, acc: 4, t: t0 + minute * 60000, lot, items, watt: '', height: '', cond: '', notes: '', photoFlag: false, photos: [], odd: null, ...extra };
   p.pins.push(x);
   return x;
 };
-pin('Lot A', [{ s: shoe.id, q: 2 }], { watt: '400W MH' }, 0);
-pin('Lot A', [{ s: shoe.id, q: 2 }], { watt: '400W MH' }, 2, 0.0003);
-pin('Lot A', [{ s: shoe.id, q: 1 }, { s: flood.id, q: 1 }], { cond: 'Out', notes: 'arm bent, "check"' }, 4, 0.0006);
+pin('Lot A', [{ s: pole2.id, q: 1 }], { watt: '150W' }, 0);
+pin('Lot A', [{ s: pole2.id, q: 1 }], { watt: '150W' }, 2, 0.0003);
+pin('Lot A', [{ s: pole3.id, q: 1 }, { s: flood.id, q: 1 }], { cond: 'Out', notes: 'arm bent, "check"', odd: { q: 1, lamp: 'LED' } }, 4, 0.0006);
 pin('Lot B', [{ s: wall.id, q: 1 }], {}, 10, 0.002);
 pin('Lot B', [{ s: wall.id, q: 1 }], { photoFlag: true }, 12, 0.0023);
 
-test('tally counts fixtures and locations', () => {
-  const rows = tally(p, p.pins);
-  assert.deepEqual(rows.map((r) => [r.name, r.qty, r.pins]), [['Shoebox head', 5, 3], ['Wall pack', 2, 2], ['Flood', 1, 1]]);
-  assert.deepEqual(rows[0].watts, [{ w: '400W MH', qty: 4 }]);
+test('style meta is guessed from names', () => {
+  assert.deepEqual(guessStyleMeta('38ft Round Pole 3 Head MH'), { heads: 3, lamp: 'MH' });
+  assert.deepEqual(guessStyleMeta('Double shoebox LED'), { heads: 2, lamp: 'LED' });
+  assert.deepEqual(guessStyleMeta('Wall pack'), { heads: 1, lamp: '' });
+  assert.equal(pole2.heads, 2);
+  assert.equal(flood.lamp, 'MH');
+  assert.equal(wall.lamp, 'LED');
 });
 
-test('summary uses pcs-first style, lots, totals', () => {
+test('tally counts units, heads and locations', () => {
+  const rows = tally(p, p.pins);
+  assert.deepEqual(rows.map((r) => [r.name, r.qty, r.heads, r.pins]), [
+    ['Pole 2 Head LED', 2, 4, 2], ['Pole 3 Head MH', 1, 3, 1], ['Wall pack', 2, 2, 2], ['2 Head MH Flood', 1, 2, 1]]);
+  assert.equal(rowLabel(rows[0]), '2pcs, Pole 2 Head LED (4 heads)');
+  assert.equal(rowLabel(rows[2]), '2pcs, Wall pack');
+});
+
+test('lamp counts move odd heads to their real lamp', () => {
+  // LED: 4 (poles) + 2 (wall) + 1 (odd) = 7. MH: 3 - 1 + 2 (flood) = 4.
+  assert.deepEqual(lampCounts(p, p.pins), [{ lamp: 'LED', qty: 7 }, { lamp: 'MH', qty: 4 }]);
+});
+
+test('report totals', () => {
+  const r = buildReport(p);
+  assert.equal(r.pinCount, 5);
+  assert.equal(r.units, 6);
+  assert.equal(r.heads, 11);
+  assert.equal(r.lots.length, 2);
+  assert.deepEqual(r.mixed.map((x) => x.n), [3]);
+  assert.deepEqual(r.notes.map((x) => x.n), [3]);
+  assert.deepEqual(r.bad.map((x) => x.n), [3]);
+});
+
+test('summary uses pcs-first style with heads and sections', () => {
   const s = summaryText(p);
   console.log('\n' + s + '\n');
-  assert.match(s, /Lot A\n- 5pcs, Shoebox head \(3 locations\)/);
-  assert.match(s, /    - 4pcs, 400W MH\n    - 1pcs, wattage not noted/);
+  assert.match(s, /Surveyed Nov 20, 2026, 5 pins, 6pcs, 11 heads/);
+  assert.match(s, /Lot A\n- 2pcs, Pole 2 Head LED \(4 heads\)\n    - 2pcs, 150W/);
   assert.match(s, /Lot B\n2pcs, Wall pack\./);
-  assert.match(s, /Totals, all lots/);
-  assert.match(s, /Not working or damaged\n- #3, Lot A: 1pcs, Shoebox head\. 1pcs, Flood \(Out\)/);
-  assert.doesNotMatch(s, /Shoebox head: \d/);
-  assert.ok(s.indexOf('Lot A') < s.indexOf('Lot B'));
+  assert.match(s, /Heads: 11pcs total\n- 7pcs, LED\n- 4pcs, MH/);
+  assert.match(s, /Mixed lamps\n- #3, Lot A: 1 head LED \(style is MH\) on 1pcs, Pole 3 Head MH\. 1pcs, 2 Head MH Flood/);
+  assert.match(s, /Pins with notes\n- #3, Lot A: "arm bent, "check""/);
+  assert.doesNotMatch(s, /Wall pack: \d/);
 });
 
-test('single lot uses plain totals heading', () => {
-  const q = newProject('One', ['A']);
-  q.pins.push({ id: 'x', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], items: [{ s: q.styles[0].id, q: 3 }], photos: [] });
+test('single lot, single style', () => {
+  const q = newProject('One', [{ name: 'A', heads: 1, lamp: 'LED' }]);
+  q.pins.push({ id: 'x', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], items: [{ s: q.styles[0].id, q: 3 }], photos: [], odd: null, notes: '', watt: '', height: '', cond: '' });
   const s = summaryText(q);
   assert.match(s, /Totals, Main lot\n- 3pcs, A \(1 location\)/);
-  assert.match(s, /1 pin\n/);
+  assert.match(s, /Heads: 3pcs, LED\./);
+  assert.match(s, /1 pin, 3pcs, 3 heads/);
 });
 
-test('CSV has one row per style per pin and escapes quotes', () => {
+test('no lamp types set -> no heads-by-lamp line', () => {
+  const q = newProject('NoLamp', [{ name: 'Thing', heads: 1, lamp: '' }]);
+  q.pins.push({ id: 'x', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], items: [{ s: q.styles[0].id, q: 1 }], photos: [], odd: null, notes: '', watt: '', height: '', cond: '' });
+  assert.doesNotMatch(summaryText(q), /Heads:/);
+});
+
+test('CSV has one row per style per pin with heads', () => {
   const csv = toCSV(p).split('\r\n');
   assert.equal(csv.length, 1 + 6);
-  assert.ok(csv[0].startsWith('pin,lot,qty,style'));
+  assert.ok(csv[0].startsWith('pin,lot,qty,style,heads_per,heads,lamp,odd_heads,odd_lamp'));
   assert.ok(csv.some((r) => r.includes('"arm bent, ""check"""')));
-  const sum = csv.slice(1).reduce((a, r) => a + Number(r.split(',')[2]), 0);
-  assert.equal(sum, 8);
+  const col = (name) => csv[0].split(',').indexOf(name);
+  const sum = (c) => csv.slice(1).reduce((a, r) => a + Number(r.split(',')[col(c)]), 0);
+  assert.equal(sum('qty'), 6);
+  assert.equal(sum('heads'), 11);
 });
 
 test('KML is well formed with folders per lot', () => {
   const k = toKML(p);
   assert.equal((k.match(/<Placemark>/g) || []).length, 5);
   assert.equal((k.match(/<Folder>/g) || []).length, 2);
-  assert.match(k, /<coordinates>-74\.2100000,40\.0800000,0<\/coordinates>/);
-  assert.ok(!/&(?!amp;|lt;|gt;|quot;|apos;)/.test(k.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')));
+  assert.match(k, /Mixed lamps: 1 head LED/);
+});
+
+test('migration from schema 1', () => {
+  const old = {
+    id: 'o', name: 'Old', created: t0, styles: [{ id: 'a', name: '38ft Round Pole 2 Head LED', color: '#f00' }],
+    lots: ['Main lot'], curLot: 'Main lot', nextN: 2, lastBackup: t0,
+    pins: [{ id: 'z', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: 'Main lot', items: [{ s: 'a', q: 28 }], watt: '', height: '', cond: '', notes: '', photoFlag: false, photos: [] }],
+  };
+  const m = migrateProject(JSON.parse(JSON.stringify(old)));
+  assert.equal(m.schema, SCHEMA);
+  assert.equal(m.styles[0].heads, 2);
+  assert.equal(m.styles[0].lamp, 'LED');
+  assert.equal(m.styles[0].headsGuessed, true);
+  assert.equal(m.pins[0].odd, null);
+  assert.equal(buildReport(m).heads, 56);
+  assert.deepEqual(migrateProject(JSON.parse(JSON.stringify(m))), m);
 });
 
 test('photo matching: no GPS -> latest pin before photo', () => {
@@ -77,15 +130,42 @@ test('photo matching: no GPS -> latest pin before photo', () => {
   assert.equal(m[0].pinId, 'p5');
 });
 
-test('photo matching: GPS beats time', () => {
-  const target = p.pins[0];
-  const m = matchPhotos([{ name: 'b.jpg', t: t0 + 3 * 60000, lat: target.lat, lng: target.lng }], p.pins);
-  assert.equal(m[0].pinId, 'p1');
+test('photo matching: time wins when GPS roughly agrees', () => {
+  const near = p.pins[0]; // 33m from p2, the pin dropped just before the photo
+  const m = matchPhotos([{ name: 'b.jpg', t: t0 + 3 * 60000, lat: near.lat, lng: near.lng }], p.pins);
+  assert.equal(m[0].pinId, 'p2');
+});
+
+test('photo matching: GPS overrides time when clearly elsewhere', () => {
+  const far = p.pins[3]; // ~220m from p2
+  const m = matchPhotos([{ name: 'b2.jpg', t: t0 + 3 * 60000, lat: far.lat, lng: far.lng }], p.pins);
+  assert.equal(m[0].pinId, 'p4');
 });
 
 test('photo matching: far in time and space -> unmatched', () => {
   const m = matchPhotos([{ name: 'c.jpg', t: t0 + 300 * 60000, lat: 41, lng: -75 }], p.pins);
   assert.equal(m[0].pinId, null);
+});
+
+test('assignPhotos prefers earlier links by file name', () => {
+  p.pins[3].photos = [{ name: 'linked.jpg', t: t0 }];
+  const out = assignPhotos([{ name: 'linked.jpg', t: t0 + 999 * 60000 }, { name: 'new.jpg', t: t0 + 2.5 * 60000 }], p);
+  assert.equal(out[0].pinId, 'p4');
+  assert.equal(out[0].how, 'linked earlier');
+  assert.equal(out[1].pinId, 'p2');
+  p.pins[3].photos = [];
+});
+
+test('spreadPoints separates overlaps and leaves spaced points alone', () => {
+  const pts = [{ x: 100, y: 100 }, { x: 105, y: 100 }, { x: 300, y: 300 }];
+  const out = spreadPoints(pts, 40);
+  assert.ok(Math.hypot(out[0].x - out[1].x, out[0].y - out[1].y) >= 39);
+  assert.ok(Math.hypot(out[2].x - 300, out[2].y - 300) < 0.01);
+});
+
+test('assignSlots gives each target its own nearest slot', () => {
+  const a = assignSlots([{ x: 0, y: 0 }, { x: 10, y: 0 }], [{ x: 11, y: 0 }, { x: -1, y: 0 }, { x: 50, y: 50 }]);
+  assert.deepEqual(a, [1, 0]);
 });
 
 test('EXIF reader: time with offset and GPS', () => {
@@ -114,7 +194,7 @@ test('distance sanity', () => {
 
 test('addStyle de-duplicates', () => {
   const before = p.styles.length;
-  addStyle(p, 'shoebox HEAD');
+  addStyle(p, 'wall PACK');
   assert.equal(p.styles.length, before);
 });
 

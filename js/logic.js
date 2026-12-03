@@ -1,6 +1,16 @@
-// Pure logic: no DOM, no Leaflet. Shared by the app and by tests/test-logic.mjs.
+// Pure logic: no DOM, no Leaflet. Shared by the app, the PDF builder and tests/test-logic.mjs.
+//
+// Data format (schema 2)
+// Project: { schema, id, name, created, updated, styles[], lots[], curLot, pins[], nextN,
+//            lastBackup, changesSinceBackup }
+// Style:   { id, name, color, heads (per unit, >=1), lamp ('LED' | 'MH' | 'HPS' | other text | '') }
+// Pin:     { id, n, t, lat, lng, acc, lot, items: [{ s: styleId, q }], watt, height, cond, notes,
+//            photoFlag, photos: [{ name, t }], moved, odd: { q, lamp } | null }
+// `odd` = heads on this pin whose lamp differs from the style's lamp (e.g. 1 MH head on an LED pole).
 
+export const SCHEMA = 2;
 export const FT_PER_M = 3.28084;
+export const LAMPS = ['LED', 'MH', 'HPS'];
 
 export const PALETTE = [
   '#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4',
@@ -15,6 +25,10 @@ export function toFt(m) {
   return Math.round(m * FT_PER_M);
 }
 
+export function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 // Distance in metres between two lat/lng points (haversine).
 export function distanceM(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -26,44 +40,115 @@ export function distanceM(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-export function newProject(name, styleNames = [], lotNames = []) {
+// ---------------- Project and styles ----------------
+
+// Best guess of heads per unit and lamp type from a style name like "38ft Round Pole 2 Head LED".
+export function guessStyleMeta(name) {
+  const n = String(name || '');
+  const m = n.match(/(\d+)\s*-?\s*(head|heads|hd|lamp|lamps|bulb|bulbs)\b/i) ||
+    n.match(/\b(single|double|twin|triple|quad)\b/i);
+  let heads = 1;
+  if (m) {
+    const words = { single: 1, double: 2, twin: 2, triple: 3, quad: 4 };
+    heads = words[m[1].toLowerCase()] || parseInt(m[1], 10) || 1;
+  }
+  let lamp = '';
+  if (/\bLED\b/i.test(n)) lamp = 'LED';
+  else if (/\bMH\b|metal\s*halide/i.test(n)) lamp = 'MH';
+  else if (/\bHPS\b|high\s*pressure\s*sodium/i.test(n)) lamp = 'HPS';
+  return { heads: Math.max(1, Math.min(heads, 12)), lamp };
+}
+
+export function newProject(name, styleDefs = [], lotNames = []) {
   const p = {
+    schema: SCHEMA,
     id: uid(),
-    name: name.trim() || 'Untitled survey',
+    name: String(name || '').trim() || 'Untitled survey',
     created: Date.now(),
+    updated: Date.now(),
     styles: [],
     lots: [],
     curLot: null,
     pins: [],
     nextN: 1,
     lastBackup: null,
+    changesSinceBackup: 0,
   };
-  styleNames.forEach((s) => addStyle(p, s));
+  for (const d of styleDefs) {
+    if (typeof d === 'string') addStyle(p, d);
+    else addStyle(p, d.name, d);
+  }
   lotNames.map((l) => l.trim()).filter(Boolean).forEach((l) => addLot(p, l));
   if (!p.lots.length) addLot(p, 'Main lot');
   p.curLot = p.lots[0];
   return p;
 }
 
-export function addStyle(project, name) {
-  const n = name.trim();
+export function addStyle(project, name, meta = {}) {
+  const n = String(name || '').trim();
   if (!n) return null;
   const existing = project.styles.find((s) => s.name.toLowerCase() === n.toLowerCase());
   if (existing) return existing;
-  const style = { id: uid(), name: n, color: PALETTE[project.styles.length % PALETTE.length] };
+  const guess = guessStyleMeta(n);
+  const style = {
+    id: uid(),
+    name: n,
+    color: PALETTE[project.styles.length % PALETTE.length],
+    heads: clampHeads(meta.heads ?? guess.heads),
+    lamp: meta.lamp !== undefined ? String(meta.lamp).trim() : guess.lamp,
+  };
   project.styles.push(style);
   return style;
 }
 
+export function clampHeads(h) {
+  const v = Math.round(Number(h));
+  return Number.isFinite(v) ? Math.max(1, Math.min(v, 12)) : 1;
+}
+
 export function addLot(project, name) {
-  const n = name.trim();
+  const n = String(name || '').trim();
   if (!n) return null;
   if (!project.lots.includes(n)) project.lots.push(n);
   return n;
 }
 
+// Bring any saved project (schema 1 or 2) up to the current format. Returns the same object.
+// Schema 1 had no heads/lamp on styles and no odd-lamp field on pins.
+export function migrateProject(p) {
+  if (!p || typeof p !== 'object') return p;
+  if (!Array.isArray(p.styles)) p.styles = [];
+  if (!Array.isArray(p.pins)) p.pins = [];
+  if (!Array.isArray(p.lots) || !p.lots.length) p.lots = ['Main lot'];
+  for (const s of p.styles) {
+    if (s.heads === undefined || s.lamp === undefined) {
+      const g = guessStyleMeta(s.name);
+      if (s.heads === undefined) { s.heads = g.heads; s.headsGuessed = true; }
+      if (s.lamp === undefined) s.lamp = g.lamp;
+    }
+    s.heads = clampHeads(s.heads);
+  }
+  for (const pin of p.pins) {
+    if (pin.odd === undefined) pin.odd = null;
+    if (!Array.isArray(pin.photos)) pin.photos = [];
+    if (!Array.isArray(pin.items)) pin.items = [];
+    for (const k of ['watt', 'height', 'cond', 'notes']) if (typeof pin[k] !== 'string') pin[k] = pin[k] ? String(pin[k]) : '';
+    if (!p.lots.includes(pin.lot)) p.lots.push(pin.lot || 'Main lot');
+  }
+  if (!p.curLot || !p.lots.includes(p.curLot)) p.curLot = p.lots[0];
+  if (!p.nextN) p.nextN = p.pins.reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
+  if (p.changesSinceBackup === undefined) p.changesSinceBackup = p.lastBackup ? 0 : p.pins.length;
+  if (!p.updated) p.updated = p.created || Date.now();
+  p.schema = SCHEMA;
+  return p;
+}
+
+export function styleById(project, id) {
+  return project.styles.find((x) => x.id === id) || null;
+}
+
 export function styleName(project, id) {
-  const s = project.styles.find((x) => x.id === id);
+  const s = styleById(project, id);
   return s ? s.name : '(deleted style)';
 }
 
@@ -71,49 +156,134 @@ export function pinQty(pin) {
   return pin.items.reduce((a, it) => a + it.q, 0);
 }
 
+export function pinHeads(project, pin) {
+  return pin.items.reduce((a, it) => a + it.q * ((styleById(project, it.s) || { heads: 1 }).heads), 0);
+}
+
 // "2pcs, Shoebox. 1pcs, Flood" for one pin.
 export function pinItemsText(project, pin) {
   return pin.items.map((it) => `${it.q}pcs, ${styleName(project, it.s)}`).join('. ');
 }
 
-// Count fixtures per style for a set of pins. Returns rows in project style order.
-// Each row: { name, qty, pins, watts: [{w, qty}] }
+export function oddText(project, pin) {
+  if (!pin.odd || !pin.odd.q) return '';
+  const base = pin.items.length ? styleById(project, pin.items[0].s) : null;
+  const baseLamp = base && base.lamp ? ` (style is ${base.lamp})` : '';
+  return `${plural(pin.odd.q, 'head')} ${pin.odd.lamp || 'different lamp'}${baseLamp}`;
+}
+
+// ---------------- Counting ----------------
+
+// Count per style for a set of pins. Rows follow the project's style order.
+// Row: { styleId, name, qty, pins, headsPer, heads, watts: [{ w, qty }] }
 export function tally(project, pins) {
   const rows = new Map();
   for (const pin of pins) {
     for (const it of pin.items) {
-      if (!rows.has(it.s)) rows.set(it.s, { name: styleName(project, it.s), qty: 0, pins: 0, watts: new Map() });
+      if (!rows.has(it.s)) {
+        const st = styleById(project, it.s);
+        rows.set(it.s, { styleId: it.s, name: styleName(project, it.s), qty: 0, pins: 0, headsPer: st ? st.heads : 1, heads: 0, watts: new Map() });
+      }
       const r = rows.get(it.s);
       r.qty += it.q;
       r.pins += 1;
+      r.heads += it.q * r.headsPer;
       const w = (pin.watt || '').trim();
       if (w) r.watts.set(w, (r.watts.get(w) || 0) + it.q);
     }
   }
   const order = project.styles.map((s) => s.id);
-  return [...rows.entries()]
+  return [...rows.values()]
     .sort((a, b) => {
-      const ia = order.indexOf(a[0]);
-      const ib = order.indexOf(b[0]);
+      const ia = order.indexOf(a.styleId);
+      const ib = order.indexOf(b.styleId);
       return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
     })
-    .map(([, r]) => ({ ...r, watts: [...r.watts.entries()].map(([w, qty]) => ({ w, qty })) }));
+    .map((r) => ({ ...r, watts: [...r.watts.entries()].map(([w, qty]) => ({ w, qty })) }));
 }
 
-function rowLine(r) {
-  let s = `${r.qty}pcs, ${r.name}`;
-  if (r.pins !== r.qty) s += ` (${r.pins} location${r.pins === 1 ? '' : 's'})`;
-  return s;
+// Heads per lamp type, with each pin's odd heads moved from the style's lamp to the odd lamp.
+// Returns [{ lamp, qty }] in LAMPS order, then others, then 'Lamp not set'.
+export function lampCounts(project, pins) {
+  const m = new Map();
+  const add = (lamp, q) => { const k = lamp || 'Lamp not set'; m.set(k, (m.get(k) || 0) + q); };
+  for (const pin of pins) {
+    pin.items.forEach((it) => {
+      const st = styleById(project, it.s);
+      add(st ? st.lamp : '', it.q * (st ? st.heads : 1));
+    });
+    if (pin.odd && pin.odd.q > 0 && pin.items.length) {
+      const st = styleById(project, pin.items[0].s);
+      const baseHeads = pin.items[0].q * (st ? st.heads : 1);
+      const q = Math.min(pin.odd.q, baseHeads);
+      add(st ? st.lamp : '', -q);
+      add(pin.odd.lamp, q);
+    }
+  }
+  const rank = (k) => (LAMPS.includes(k) ? LAMPS.indexOf(k) : k === 'Lamp not set' ? 99 : 50);
+  return [...m.entries()].filter(([, q]) => q > 0).sort((a, b) => rank(a[0]) - rank(b[0])).map(([lamp, qty]) => ({ lamp, qty }));
 }
 
-// Rows as text: single line when few styles, bullets when many.
+export function rowLabel(r) {
+  const extra = [];
+  if (r.headsPer > 1) extra.push(plural(r.heads, 'head'));
+  if (r.pins !== r.qty) extra.push(plural(r.pins, 'location'));
+  return `${r.qty}pcs, ${r.name}${extra.length ? ` (${extra.join(', ')})` : ''}`;
+}
+
+// Everything a report needs, computed once. Used by the text summary and the PDF.
+export function buildReport(project) {
+  const pins = project.pins;
+  const lotOrder = (l) => project.lots.indexOf(l);
+  const lotsUsed = project.lots.filter((l) => pins.some((p) => p.lot === l));
+  const sum = (ps, f) => ps.reduce((a, p) => a + f(p), 0);
+  const lots = lotsUsed.map((name) => {
+    const ps = pins.filter((p) => p.lot === name);
+    return { name, pins: ps.length, units: sum(ps, pinQty), heads: sum(ps, (p) => pinHeads(project, p)), rows: tally(project, ps), lamps: lampCounts(project, ps) };
+  });
+  const sorted = [...pins].sort((a, b) => lotOrder(a.lot) - lotOrder(b.lot) || a.n - b.n);
+  const times = pins.map((p) => p.t);
+  return {
+    name: project.name,
+    date: times.length ? new Date(Math.min(...times)) : null,
+    pinCount: pins.length,
+    units: sum(pins, pinQty),
+    heads: sum(pins, (p) => pinHeads(project, p)),
+    multiLot: lots.length > 1,
+    lots,
+    rows: tally(project, pins),
+    lamps: lampCounts(project, pins),
+    bad: sorted.filter((p) => p.cond === 'Out' || p.cond === 'Damaged'),
+    mixed: sorted.filter((p) => p.odd && p.odd.q > 0),
+    notes: sorted.filter((p) => p.notes),
+    photoCount: sum(pins, (p) => (p.photos ? p.photos.length : 0)),
+    sorted,
+  };
+}
+
+// ---------------- Text summary ----------------
+
+export function fmtTime(t) {
+  const d = new Date(t);
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export function fmtClock(t) {
+  return new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+export function fmtDate(d) {
+  return d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+}
+
+// Rows as text: a single line when there are few simple styles, bullets otherwise.
 function rowsText(rows) {
   if (!rows.length) return ['(nothing pinned)'];
-  const simple = rows.length <= 3 && rows.every((r) => r.pins === r.qty && r.watts.length === 0);
+  const simple = rows.length <= 3 && rows.every((r) => r.pins === r.qty && r.headsPer === 1 && r.watts.length === 0);
   if (simple) return [rows.map((r) => `${r.qty}pcs, ${r.name}.`).join(' ')];
   const out = [];
   for (const r of rows) {
-    out.push(`- ${rowLine(r)}`);
+    out.push(`- ${rowLabel(r)}`);
     const unknown = r.qty - r.watts.reduce((a, x) => a + x.qty, 0);
     if (r.watts.length) {
       for (const x of r.watts) out.push(`    - ${x.qty}pcs, ${x.w}`);
@@ -123,84 +293,92 @@ function rowsText(rows) {
   return out;
 }
 
-export function fmtTime(t) {
-  const d = new Date(t);
-  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function lampsText(lamps, heads) {
+  if (!lamps.length || lamps.every((l) => l.lamp === 'Lamp not set')) return [];
+  if (lamps.length === 1) return [`Heads: ${heads}pcs, ${lamps[0].lamp}.`];
+  return [`Heads: ${heads}pcs total`, ...lamps.map((l) => `- ${l.qty}pcs, ${l.lamp}`)];
 }
 
 export function pinDetailLine(project, pin) {
-  const parts = [`#${pin.n}`, pinItemsText(project, pin)];
+  const parts = [`#${pin.n}`, pinItemsText(project, pin) || '(no fixture)'];
+  const h = pinHeads(project, pin);
+  if (h !== pinQty(pin)) parts.push(plural(h, 'head'));
+  if (pin.odd && pin.odd.q) parts.push(oddText(project, pin));
   if (pin.watt) parts.push(pin.watt);
   if (pin.height) parts.push(`height ${pin.height}`);
   if (pin.cond) parts.push(pin.cond);
   if (pin.notes) parts.push(`"${pin.notes}"`);
   if (pin.photos && pin.photos.length) parts.push(`photos: ${pin.photos.map((p) => p.name).join(', ')}`);
   else if (pin.photoFlag) parts.push('photo taken (not matched yet)');
-  if (!pin.items.length && !pin.notes) parts.push('(empty pin)');
   return parts.join(' | ');
 }
 
 // Full text summary in the pcs-first house style.
 export function summaryText(project) {
-  const lines = [];
-  lines.push(project.name);
-  const times = project.pins.map((p) => p.t);
-  if (times.length) {
-    const d = new Date(Math.min(...times));
-    lines.push(`Surveyed ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${project.pins.length} pin${project.pins.length === 1 ? '' : 's'}`);
-  }
+  const r = buildReport(project);
+  const lines = [project.name];
+  if (r.pinCount) lines.push(`Surveyed ${fmtDate(r.date)}, ${plural(r.pinCount, 'pin')}, ${r.units}pcs, ${plural(r.heads, 'head')}`);
   lines.push('');
-  const lotsUsed = project.lots.filter((l) => project.pins.some((p) => p.lot === l));
-  const multiLot = lotsUsed.length > 1;
-  if (multiLot) {
-    for (const lot of lotsUsed) {
-      const pins = project.pins.filter((p) => p.lot === lot);
-      lines.push(lot);
-      lines.push(...rowsText(tally(project, pins)));
+  if (r.multiLot) {
+    for (const lot of r.lots) {
+      lines.push(lot.name);
+      lines.push(...rowsText(lot.rows));
       lines.push('');
     }
   }
-  lines.push(multiLot ? 'Totals, all lots' : `Totals${lotsUsed[0] ? `, ${lotsUsed[0]}` : ''}`);
-  lines.push(...rowsText(tally(project, project.pins)));
+  lines.push(r.multiLot ? 'Totals, all lots' : `Totals${r.lots[0] ? `, ${r.lots[0].name}` : ''}`);
+  lines.push(...rowsText(r.rows));
+  const lt = lampsText(r.lamps, r.heads);
+  if (lt.length) { lines.push(''); lines.push(...lt); }
 
-  const attention = project.pins.filter((p) => p.cond && p.cond !== 'Working');
-  if (attention.length) {
-    lines.push('');
-    lines.push('Not working or damaged');
-    for (const p of attention) lines.push(`- #${p.n}, ${p.lot}: ${pinItemsText(project, p)} (${p.cond})`);
+  const lotTag = (p) => (r.multiLot ? `, ${p.lot}` : '');
+  if (r.bad.length) {
+    lines.push('', 'Not working or damaged');
+    for (const p of r.bad) lines.push(`- #${p.n}${lotTag(p)}: ${pinItemsText(project, p)} (${p.cond})`);
+  }
+  if (r.mixed.length) {
+    lines.push('', 'Mixed lamps');
+    for (const p of r.mixed) lines.push(`- #${p.n}${lotTag(p)}: ${oddText(project, p)} on ${pinItemsText(project, p)}`);
+  }
+  if (r.notes.length) {
+    lines.push('', 'Pins with notes');
+    for (const p of r.notes) lines.push(`- #${p.n}${lotTag(p)}: "${p.notes}"`);
   }
 
-  lines.push('');
-  lines.push('Pin details');
-  const lotOrder = (l) => project.lots.indexOf(l);
-  const sorted = [...project.pins].sort((a, b) => lotOrder(a.lot) - lotOrder(b.lot) || a.n - b.n);
+  lines.push('', 'Pin details');
   let cur = null;
-  for (const p of sorted) {
-    if (multiLot && p.lot !== cur) {
-      cur = p.lot;
-      lines.push(cur);
-    }
+  for (const p of r.sorted) {
+    if (r.multiLot && p.lot !== cur) { cur = p.lot; lines.push(cur); }
     lines.push(`- ${pinDetailLine(project, p)}`);
   }
   return lines.join('\n');
 }
+
+// ---------------- CSV and KML ----------------
 
 function csvCell(v) {
   const s = v === undefined || v === null ? '' : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-// One row per fixture style per pin, so a spreadsheet SUM on qty gives real counts.
+// One row per fixture style per pin, so a spreadsheet SUM on qty or heads gives real counts.
 export function toCSV(project) {
-  const head = ['pin', 'lot', 'qty', 'style', 'lat', 'lng', 'accuracy_ft', 'time', 'wattage', 'height', 'condition', 'notes', 'photos'];
+  const head = ['pin', 'lot', 'qty', 'style', 'heads_per', 'heads', 'lamp', 'odd_heads', 'odd_lamp', 'lat', 'lng', 'accuracy_ft',
+    'time', 'wattage', 'height', 'condition', 'notes', 'photos'];
   const rows = [head];
   for (const p of project.pins) {
-    const common = (q, s) => [
-      p.n, p.lot, q, s, p.lat.toFixed(7), p.lng.toFixed(7), toFt(p.acc), new Date(p.t).toISOString(),
-      p.watt || '', p.height || '', p.cond || '', p.notes || '', (p.photos || []).map((x) => x.name).join(' '),
-    ];
-    if (!p.items.length) rows.push(common(0, ''));
-    for (const it of p.items) rows.push(common(it.q, styleName(project, it.s)));
+    const common = (it, first) => {
+      const st = it ? styleById(project, it.s) : null;
+      const hp = st ? st.heads : 1;
+      return [
+        p.n, p.lot, it ? it.q : 0, it ? styleName(project, it.s) : '', it ? hp : '', it ? it.q * hp : 0, st ? st.lamp : '',
+        first && p.odd ? p.odd.q : '', first && p.odd ? p.odd.lamp : '',
+        p.lat.toFixed(7), p.lng.toFixed(7), toFt(p.acc), new Date(p.t).toISOString(),
+        p.watt || '', p.height || '', p.cond || '', p.notes || '', (p.photos || []).map((x) => x.name).join(' '),
+      ];
+    };
+    if (!p.items.length) rows.push(common(null, true));
+    p.items.forEach((it, i) => rows.push(common(it, i === 0)));
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
@@ -231,8 +409,11 @@ export function toKML(project) {
     out.push(`<Folder><name>${xml(lot)}</name>`);
     for (const p of pins) {
       const styleRef = p.items.length ? `s${p.items[0].s}` : 'empty';
+      const h = pinHeads(project, p);
       const desc = [
         pinItemsText(project, p) || '(no fixture)',
+        h !== pinQty(p) && `Heads: ${h}`,
+        p.odd && p.odd.q && `Mixed lamps: ${oddText(project, p)}`,
         p.watt && `Wattage: ${p.watt}`,
         p.height && `Height: ${p.height}`,
         p.cond && `Condition: ${p.cond}`,
@@ -240,7 +421,7 @@ export function toKML(project) {
         p.photos && p.photos.length && `Photos: ${p.photos.map((x) => x.name).join(', ')}`,
         `GPS accuracy: ±${toFt(p.acc)}ft`,
         `Time: ${fmtTime(p.t)}`,
-      ].filter(Boolean).join('<br/>');
+      ].filter(Boolean).map(xml).join('<br/>');
       out.push(`<Placemark><name>#${p.n} ${xml(p.items.map((it) => `${it.q}pcs ${styleName(project, it.s)}`).join(', '))}</name>` +
         `<description><![CDATA[${desc}]]></description><styleUrl>#${styleRef}</styleUrl>` +
         `<Point><coordinates>${p.lng.toFixed(7)},${p.lat.toFixed(7)},0</coordinates></Point></Placemark>`);
@@ -251,13 +432,89 @@ export function toKML(project) {
   return out.join('\n');
 }
 
-// Match photos (from the camera roll) to pins by time, and by GPS when the photo still has it.
+// ---------------- Layout helpers for the map PDF (pure geometry, tested) ----------------
+
+// Push overlapping circles apart so every number is readable. Points: [{x, y}] (anchors).
+// Returns [{x, y}] display positions; each stays as close to its anchor as possible.
+export function spreadPoints(points, minDist, iterations = 60) {
+  const pos = points.map((p) => ({ x: p.x, y: p.y }));
+  for (let it = 0; it < iterations; it++) {
+    let moved = false;
+    for (let i = 0; i < pos.length; i++) {
+      for (let j = i + 1; j < pos.length; j++) {
+        let dx = pos[j].x - pos[i].x;
+        let dy = pos[j].y - pos[i].y;
+        let d = Math.hypot(dx, dy);
+        if (d >= minDist) continue;
+        if (d < 1e-6) { dx = Math.cos(i + j); dy = Math.sin(i + j); d = 1; }
+        const push = (minDist - d) / 2 + 0.01;
+        const ux = dx / d; const uy = dy / d;
+        pos[i].x -= ux * push; pos[i].y -= uy * push;
+        pos[j].x += ux * push; pos[j].y += uy * push;
+        moved = true;
+      }
+    }
+    // Gentle pull back toward anchors keeps the layout honest (skipped in the final passes so overlaps fully clear).
+    if (it < iterations - 25) for (let i = 0; i < pos.length; i++) {
+      pos[i].x += (points[i].x - pos[i].x) * 0.05;
+      pos[i].y += (points[i].y - pos[i].y) * 0.05;
+    }
+    if (!moved && it >= iterations - 25) break;
+    if (!moved) it = Math.max(it, iterations - 26);
+  }
+  return pos;
+}
+
+// Assign each target to a distinct slot, greedily by lowest cost (default: distance).
+// Returns the slot index per target (-1 if none left).
+export function assignSlots(targets, slots, cost = (t, s) => Math.hypot(t.x - s.x, t.y - s.y)) {
+  const pairs = [];
+  targets.forEach((t, i) => slots.forEach((s, j) => pairs.push([cost(t, s), i, j])));
+  pairs.sort((a, b) => a[0] - b[0]);
+  const out = targets.map(() => -1);
+  const used = new Set();
+  for (const [, i, j] of pairs) {
+    if (out[i] !== -1 || used.has(j)) continue;
+    out[i] = j;
+    used.add(j);
+  }
+  return out;
+}
+
+// ---------------- Photos ----------------
+
+// Link photos picked at export time to pins: by file name if already linked, otherwise by time/GPS.
+// photos: [{ name, t, lat?, lng? }] -> [{ ...photo, pinId|null, how }]
+export function assignPhotos(photos, project, windowMin = 20) {
+  const byName = new Map();
+  for (const p of project.pins) for (const ph of p.photos || []) byName.set(ph.name, p.id);
+  const rest = photos.filter((ph) => !byName.has(ph.name));
+  const matched = new Map(matchPhotos(rest, project.pins, windowMin).map((m) => [m.name + '|' + m.t, m]));
+  return photos.map((ph) => (byName.has(ph.name)
+    ? { ...ph, pinId: byName.get(ph.name), how: 'linked earlier' }
+    : matched.get(ph.name + '|' + ph.t)));
+}
+
+// Match photos (from the camera roll) to pins.
+// The usual workflow is "drop a pin, then take photos", so the main signal is time: the latest pin at or
+// before the photo. GPS only overrides that when the time match is clearly wrong (more than ~165ft away),
+// or when no pin is close in time.
 // photos: [{name, t, lat?, lng?}]  -> [{name, t, pinId|null, how}]
+export const GPS_OVERRIDE_M = 50;
 export function matchPhotos(photos, pins, windowMin = 20) {
   const win = windowMin * 60000;
   return photos.map((ph) => {
     const near = pins.filter((p) => Math.abs(p.t - ph.t) <= win);
     const hasGps = Number.isFinite(ph.lat) && Number.isFinite(ph.lng);
+    let timePick = null;
+    if (near.length) {
+      const before = near.filter((p) => p.t <= ph.t).sort((a, b) => b.t - a.t);
+      timePick = before[0] || [...near].sort((a, b) => Math.abs(a.t - ph.t) - Math.abs(b.t - ph.t))[0];
+    }
+    const mins = (p) => { const m = Math.round(Math.abs(p.t - ph.t) / 60000); return m < 1 ? '<1' : m; };
+    if (timePick && (!hasGps || distanceM(ph.lat, ph.lng, timePick.lat, timePick.lng) <= GPS_OVERRIDE_M)) {
+      return { ...ph, pinId: timePick.id, how: `time, ${mins(timePick)} min apart` };
+    }
     if (hasGps) {
       const pool = near.length ? near : pins;
       let best = null;
@@ -266,16 +523,7 @@ export function matchPhotos(photos, pins, windowMin = 20) {
         const d = distanceM(ph.lat, ph.lng, p.lat, p.lng);
         if (d < bestD) { bestD = d; best = p; }
       }
-      if (best && (near.length || bestD <= 30)) {
-        return { ...ph, pinId: best.id, how: `GPS, ${toFt(bestD)}ft away` };
-      }
-    }
-    if (near.length) {
-      // You pin first, then take the photo: prefer the latest pin at or before the photo.
-      const before = near.filter((p) => p.t <= ph.t).sort((a, b) => b.t - a.t);
-      const best = before[0] || near.sort((a, b) => Math.abs(a.t - ph.t) - Math.abs(b.t - ph.t))[0];
-      const mins = Math.round(Math.abs(best.t - ph.t) / 60000);
-      return { ...ph, pinId: best.id, how: `time, ${mins < 1 ? '<1' : mins} min apart` };
+      if (best && (near.length || bestD <= 30)) return { ...ph, pinId: best.id, how: `GPS, ${toFt(bestD)}ft away` };
     }
     return { ...ph, pinId: null, how: 'No pin nearby in time. Pick one below if you know it.' };
   });
