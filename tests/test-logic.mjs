@@ -85,6 +85,29 @@ test('single lot, single style', () => {
   assert.match(s, /1 pin, 3pcs, 3 heads/);
 });
 
+test('photo spots are migrated, listed and left out of counts', () => {
+  const q = newProject('Spots', [{ name: 'Pole 2 Head LED', heads: 2, lamp: 'LED' }, { name: 'Wallpack Old', heads: 1, lamp: '' }]);
+  const base = { lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], photos: [], odd: null, watt: '', height: '', cond: '', notes: '' };
+  q.pins.push({ ...base, id: 'a', n: 1, items: [{ s: q.styles[0].id, q: 1 }] });
+  q.pins.push({ ...base, id: 'b', n: 2, items: [{ s: q.styles[1].id, q: 3 }] });
+  q.pins.push({ ...base, id: 'c', n: 3, items: [], notes: 'Lot photo', photos: [{ name: 'IMG_1.jpeg', t: t0 }] });
+  migrateProject(q);
+  assert.equal(q.pins[2].kind, 'photo');
+  assert.equal(q.pins[0].kind, 'fixture');
+  const r = buildReport(q);
+  assert.equal(r.pinCount, 2);
+  assert.equal(r.heads, 5);
+  assert.deepEqual(r.lamps, [{ lamp: 'LED', qty: 2 }]);
+  const s = summaryText(q);
+  assert.match(s, /2 pins, 4pcs, 5 heads, 1 photo spot/);
+  assert.match(s, /Heads: 5pcs total\n- 2pcs, LED/);
+  assert.doesNotMatch(s, /Lamp not set/);
+  assert.match(s, /Photo spots\n- #3 \| "Lot photo" \| photos: IMG_1\.jpeg/);
+  assert.doesNotMatch(s.split('Pin details')[1], /#3/);
+  assert.match(toCSV(q), /\n3,Main lot,0,Photo spot,/);
+  assert.match(toKML(q), /#3 Photo spot/);
+});
+
 test('no lamp types set -> no heads-by-lamp line', () => {
   const q = newProject('NoLamp', [{ name: 'Thing', heads: 1, lamp: '' }]);
   q.pins.push({ id: 'x', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], items: [{ s: q.styles[0].id, q: 1 }], photos: [], odd: null, notes: '', watt: '', height: '', cond: '' });

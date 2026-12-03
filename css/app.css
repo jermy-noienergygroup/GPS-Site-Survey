@@ -185,3 +185,12 @@ pre.summary { white-space: pre-wrap; background: #fff; border: 1px solid var(--l
 .icon-btn.dot::after { content: ""; position: absolute; top: 8px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: #ffb300; border: 2px solid var(--navy); }
 .pdf-photos { margin: 10px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
 .pdf-photos .row { margin-top: 6px; }
+
+/* Photo spots and export photo review */
+.spot-pin { width: 30px; height: 30px; border-radius: 8px; background: #0071bc; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35);
+  display: flex; align-items: center; justify-content: center; position: relative; font-size: 14px; }
+.spot-pin b { position: absolute; bottom: -9px; right: -9px; background: #0a2540; color: #fff; font: 700 10px/1 system-ui, sans-serif;
+  border-radius: 8px; padding: 2px 4px; border: 1.5px solid #fff; }
+.style-btn.spot { grid-column: 1 / -1; min-height: 54px; }
+details.review { margin-top: 8px; }
+details.review summary { font-weight: 600; padding: 6px 0; }

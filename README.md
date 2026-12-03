@@ -7,17 +7,18 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 ## Using it
 
 1. Open the link on your phone and add it to the home screen (Chrome: ⋮ → Add to Home screen / Install app). Allow location when asked.
-2. **New survey**: name it, add the fixture and pole styles for this site (comma separated works), and optionally lots or zones. Each style has **heads per unit** and a **lamp type** (LED, MH, HPS). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
+2. **New survey**: name it, add the fixture and pole styles for this site (comma separated works), and optionally lots or zones. Each style has **heads per unit** and an optional **lamp type** (LED, MH, HPS; leave it blank when it doesn't matter). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
 3. **Survey screen**: the map is on top with your live position. The badge shows GPS accuracy (green ≤16ft, yellow ≤40ft, red worse). The chip next to it is the current lot; tap it to switch lots or add one.
 4. **PIN HERE** saves your position at the moment you tap, then opens the pin sheet:
    - Tap a style once per fixture at that spot (tap Shoebox twice = 2pcs). Use − / + to fix counts.
+   - **📷 Photo spot** marks a place for notes and photos only (a lot overview, a sign). It shows as a blue camera tile, is left out of pin counts and totals, and gets its own "Photo spots" section.
    - **+ New style** adds a style to this survey for all later pins.
    - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition, a "took a photo" check and notes. Recent wattages and heights show as one-tap chips.
 5. Tap a pin on the map → **Edit** to change it, move it on the map, re-pin it where you stand, or delete it.
 6. **☰ menu**:
    - **List and totals**: pcs-first counts by lot and overall, plus every pin.
-   - **Match photos**: take photos with your normal camera. Afterward, pick them here and each one is linked to a pin by its GPS location or time. Photos stay in your camera roll; only file names are saved.
-   - **Export and backup**: a **map PDF** (tap *Add photos from camera roll* first to include photos: they are matched to pins by file name, time and GPS, shown on the map as a badge when within 25ft of their pin or as a camera icon with a line when farther, as callouts around the map, and on photo pages; nothing is stored) (satellite or street) with numbered pins, shaded lots, legend, scale and north arrow, followed by the summary and pin list; copy or share the summary; download or share the KML (Google Earth / My Maps), CSV, or a backup file.
+   - **Export and backup**: a **map PDF** (satellite or street) with numbered pins, shaded lots, legend, scale and north arrow, then the summary, pin table and photo pages; the summary as text; KML (Google Earth / My Maps); CSV; and a backup file.
+     - **Photos are linked here and only here.** Tap *Add photos from camera roll* before downloading the PDF. Each photo is matched to a pin by time, or by GPS when it was clearly taken elsewhere. The links are saved to the pins, and *Review matches* lets you change any. Within 25ft of its pin a photo shows as a badge on the pin; farther away it gets its own camera icon with a line to the pin. Up to 6 appear as callouts around the map. The photos themselves are never stored in the app, so pick them again for each new PDF.
    - **Edit survey**: rename, add or remove styles and lots (only unused ones can be removed), delete the survey.
 
 ## Where the data lives

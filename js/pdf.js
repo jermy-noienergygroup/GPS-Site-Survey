@@ -4,7 +4,7 @@
 // Then: summary pages, a pin table and photo pages, built as real PDF text with pdf-lib (vendored).
 import {
   buildReport, pinItemsText, pinHeads, oddText, rowLabel, plural, toFt, distanceM,
-  spreadPoints, assignSlots, fmtTime, fmtDate, styleById,
+  spreadPoints, assignSlots, fmtTime, fmtDate, styleById, isPhotoSpot,
 } from './logic.js';
 
 const BRAND = {
@@ -282,6 +282,7 @@ async function drawPoster(project, report, base, photos, logo, onProgress) {
   ctx.font = `600 30px ${BODY}`;
   ctx.fillStyle = '#cfe0ee';
   const sub = [fmtDate(report.date), plural(report.pinCount, 'pin'), `${report.units}pcs`, plural(report.heads, 'head')]
+    .concat(report.spots.length ? [plural(report.spots.length, 'photo spot')] : [])
     .concat(report.photoUsed ? [plural(report.photoUsed, 'photo')] : []).join('   ·   ');
   ctx.fillText(fitText(ctx, sub, titleW), tx, subY);
 
@@ -363,8 +364,9 @@ async function drawPoster(project, report, base, photos, logo, onProgress) {
   for (const ph of photos) {
     ph.mapPos = null;
     const pin = ph.pinId ? pins.find((p) => p.id === ph.pinId) : null;
-    if (!ph.mapIcon) { if (pin) pinBadge.set(pin.id, (pinBadge.get(pin.id) || 0) + 1); continue; }
-    if (pin && distanceM(ph.lat, ph.lng, pin.lat, pin.lng) <= MERGE_M) { pinBadge.set(pin.id, (pinBadge.get(pin.id) || 0) + 1); continue; }
+    const badge = (p) => { if (!isPhotoSpot(p)) pinBadge.set(p.id, (pinBadge.get(p.id) || 0) + 1); };
+    if (!ph.mapIcon) { if (pin) badge(pin); continue; }
+    if (pin && distanceM(ph.lat, ph.lng, pin.lat, pin.lng) <= MERGE_M) { badge(pin); continue; }
     const near = icons.find((ic) => ic.pinId === (pin ? pin.id : null) && distanceM(ic.lat, ic.lng, ph.lat, ph.lng) <= MERGE_M);
     if (near) { near.count++; near.photos.push(ph); continue; }
     const pt = toCanvas(ph.lat, ph.lng);
@@ -400,6 +402,23 @@ async function drawPoster(project, report, base, photos, logo, onProgress) {
   for (const i of order) {
     const p = pins[i];
     const { x, y } = shown[i];
+    if (isPhotoSpot(p)) {
+      const s2 = r * 2.1;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+      roundRect(ctx, x - s2 / 2 - 3, y - s2 / 2 - 3, s2 + 6, s2 + 6, 10); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.restore();
+      roundRect(ctx, x - s2 / 2, y - s2 / 2, s2, s2, 8); ctx.fillStyle = BRAND.blue; ctx.fill();
+      drawCamera(ctx, x, y + 1, s2 * 0.62);
+      const tag = String(p.n);
+      ctx.font = `800 ${r * 0.8}px ${BODY}`;
+      const tw = ctx.measureText(tag).width + 12;
+      roundRect(ctx, x + s2 / 2 - tw / 2, y + s2 / 2 - r * 0.55, tw, r * 1.05, r * 0.5); ctx.fillStyle = BRAND.navy; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(tag, x + s2 / 2, y + s2 / 2 - r * 0.02);
+      continue;
+    }
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
     if (BAD.has(p.cond)) { ctx.beginPath(); ctx.arc(x, y, r + 8, 0, Math.PI * 2); ctx.fillStyle = BRAND.red; ctx.fill(); }
@@ -533,7 +552,7 @@ async function drawPoster(project, report, base, photos, logo, onProgress) {
 
   drawLegend(ctx, project, report, legend, {
     landscape, showLots, lotColor, imagery, nudged,
-    photoBadges: pinBadge.size > 0, photoIcons: icons.some((i) => i.pinId), loosePhotos: icons.some((i) => !i.pinId),
+    spots: pins.some(isPhotoSpot), photoBadges: pinBadge.size > 0, photoIcons: icons.some((i) => i.pinId), loosePhotos: icons.some((i) => !i.pinId),
   });
   return { canvas, landscape };
 }
@@ -546,6 +565,7 @@ function pickCallouts(project, photos, max) {
   const score = (ph) => {
     const p = project.pins.find((x) => x.id === ph.pinId);
     if (!p) return 0;
+    if (isPhotoSpot(p)) return 5 + (p.notes ? 1 : 0);
     return (BAD.has(p.cond) ? 4 : 0) + (p.odd && p.odd.q ? 3 : 0) + (p.notes ? 2 : 0) + 1;
   };
   cands.sort((a, b) => score(b) - score(a));
@@ -570,7 +590,7 @@ function drawLegend(ctx, project, report, box, o) {
   ctx.restore();
   roundRect(ctx, box.x, box.y, box.w, box.h, 28); ctx.lineWidth = 4; ctx.strokeStyle = BRAND.navy; ctx.stroke();
 
-  const keyRows = 1 + (report.bad.length ? 1 : 0) + (o.nudged ? 1 : 0) + (o.photoBadges ? 1 : 0) + (o.photoIcons ? 1.6 : 0) + (o.loosePhotos ? 1 : 0);
+  const keyRows = 1 + (o.spots ? 1.6 : 0) + (report.bad.length ? 1 : 0) + (o.nudged ? 1 : 0) + (o.photoBadges ? 1 : 0) + (o.photoIcons ? 1.6 : 0) + (o.loosePhotos ? 1 : 0);
   const lineCount = report.rows.length * 1.6 + 3.5 + (o.showLots ? report.lots.length * 1.6 + 1.6 : 0) + keyRows + 3.2;
   const cols = o.landscape ? 1 : 2;
   const colW = (box.w - 60) / cols;
@@ -614,6 +634,10 @@ function drawLegend(ctx, project, report, box, o) {
     ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.stroke();
   };
 
+  const cam = (color) => (cx, cy) => {
+    roundRect(ctx, cx - fs * 0.45, cy - fs * 0.45, fs * 0.9, fs * 0.9, fs * 0.2); ctx.fillStyle = color; ctx.fill();
+    drawCamera(ctx, cx, cy + 1, fs * 0.62);
+  };
   heading('Fixtures');
   for (const s of report.rows) {
     const st = styleById(project, s.styleId);
@@ -623,7 +647,7 @@ function drawLegend(ctx, project, report, box, o) {
   next(0.5);
   ctx.font = `800 ${fs * 1.02}px ${HEAD}`; ctx.fillStyle = BRAND.navy; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   next(); ctx.fillText(`${report.units}pcs · ${plural(report.heads, 'head')}`, x, y);
-  if (report.lamps.length && !report.lamps.every((l) => l.lamp === 'Lamp not set')) {
+  if (report.lamps.length) {
     ctx.font = `600 ${fs * 0.85}px ${BODY}`; ctx.fillStyle = BRAND.muted;
     next(0.85); ctx.fillText(fitText(ctx, 'Heads: ' + report.lamps.map((l) => `${l.qty}pcs, ${l.lamp}`).join('. '), colW), x, y);
   }
@@ -645,10 +669,7 @@ function drawLegend(ctx, project, report, box, o) {
       ctx.beginPath(); ctx.arc(cx - fs * 0.45, cy + fs * 0.3, 6, 0, Math.PI * 2); ctx.fillStyle = BRAND.navy; ctx.fill();
     }, 'Dot = exact spot of a shifted pin');
   }
-  const cam = (color) => (cx, cy) => {
-    roundRect(ctx, cx - fs * 0.45, cy - fs * 0.45, fs * 0.9, fs * 0.9, fs * 0.2); ctx.fillStyle = color; ctx.fill();
-    drawCamera(ctx, cx, cy + 1, fs * 0.62);
-  };
+  if (o.spots) swatch(cam(BRAND.blue), 'Blue tile = photo spot', 'notes and photos only, not counted');
   if (o.photoBadges) swatch((cx, cy) => { ctx.beginPath(); ctx.arc(cx, cy, fs * 0.42, 0, Math.PI * 2); ctx.fillStyle = BRAND.blue; ctx.fill(); drawCamera(ctx, cx, cy + 1, fs * 0.5); }, 'Badge = photo taken at the pin');
   if (o.photoIcons) swatch(cam(BRAND.blue), 'Camera + line = photo taken here', 'more than 25ft from its pin');
   if (o.loosePhotos) swatch(cam('#6b7b8a'), 'Grey camera = photo not matched');
@@ -760,7 +781,7 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
 
   // ---- Summary
   newPage('Survey summary');
-  text(`${fmtDate(report.date)}  ·  ${plural(report.pinCount, 'pin')}  ·  ${report.units}pcs  ·  ${plural(report.heads, 'head')}${prepared.length ? `  ·  ${plural(prepared.length, 'photo')}` : ''}`, { size: 10.5, color: C.muted });
+  text(`${fmtDate(report.date)}  ·  ${plural(report.pinCount, 'pin')}  ·  ${report.units}pcs  ·  ${plural(report.heads, 'head')}${report.spots.length ? `  ·  ${plural(report.spots.length, 'photo spot')}` : ''}${prepared.length ? `  ·  ${plural(prepared.length, 'photo')}` : ''}`, { size: 10.5, color: C.muted });
   const skipped = prepared.filter((p) => !p.ok);
   if (skipped.length) {
     text(`${plural(skipped.length, 'photo')} could not be opened and are left out (often HEIC files): ${skipped.map((p) => p.name).join(', ')}`, { size: 9, color: C.red });
@@ -785,7 +806,7 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
   }
   sectionTitle(report.multiLot ? 'Totals, all lots' : `Totals${report.lots[0] ? `, ${report.lots[0].name}` : ''}`);
   rowsBlock(report.rows);
-  if (report.lamps.length && !report.lamps.every((l) => l.lamp === 'Lamp not set')) {
+  if (report.lamps.length) {
     y -= 4;
     text(`Heads: ${report.heads}pcs total`, { f: bold, size: 10.5, color: C.navy });
     for (const l of report.lamps) bullet(`${l.qty}pcs, ${l.lamp}`);
@@ -804,9 +825,17 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
     for (const p of report.notes) bullet(`#${p.n}${lotTag(p)}: "${p.notes}"`);
   }
 
-  // ---- Pin table
   const photoCount = new Map();
   for (const p of prepared) if (p.pinId) photoCount.set(p.pinId, (photoCount.get(p.pinId) || 0) + 1);
+  if (report.spots.length) {
+    sectionTitle('Photo spots');
+    for (const p of report.spots) {
+      const n = photoCount.get(p.id) || (p.photos ? p.photos.length : 0);
+      bullet(`#${p.n}${lotTag(p)}: ${p.notes ? `"${p.notes}"` : 'no note'}${n ? ` (${plural(n, 'photo')})` : ''}`);
+    }
+  }
+
+  // ---- Pin table
   const colsDef = [
     { key: 'n', label: '#', w: 30 },
     ...(report.multiLot ? [{ key: 'lot', label: 'Lot', w: 62 }] : []),
@@ -869,7 +898,8 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
       page.drawRectangle({ x, y: top - boxH, width: cellW, height: boxH, color: C.zebra });
       page.drawImage(img, { x: x + (cellW - iw) / 2, y: top - boxH + (boxH - ih) / 2, width: iw, height: ih });
       const pin = project.pins.find((q) => q.id === p.pinId);
-      const head = pin ? `#${pin.n}  ${pinItemsText(project, pin)}` : 'Not matched to a pin';
+      const head = !pin ? 'Not matched to a pin'
+        : isPhotoSpot(pin) ? `#${pin.n}  Photo spot${pin.notes ? `: ${pin.notes}` : ''}` : `#${pin.n}  ${pinItemsText(project, pin)}`;
       page.drawText(wrapPdf(safe(head), bold, 9, cellW)[0], { x, y: top - boxH - 12, size: 9, font: bold, color: C.navy });
       const dist = pin && Number.isFinite(p.lat) ? ` · ${toFt(distanceM(p.lat, p.lng, pin.lat, pin.lng))} ft from pin` : '';
       page.drawText(wrapPdf(safe(`${fmtTime(p.t)}${dist} · ${p.name}`), font, 8, cellW)[0], { x, y: top - boxH - 24, size: 8, font, color: C.muted });

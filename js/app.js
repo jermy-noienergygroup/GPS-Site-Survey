@@ -1,7 +1,7 @@
 import {
   newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
-  clampHeads, oddText, plural, LAMPS, assignPhotos,
+  clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
 } from './logic.js';
 
 const KEY = 'gss.projects.v1';
@@ -143,7 +143,7 @@ function renderProjects() {
     const warn = p.changesSinceBackup > 0 && p.pins.length
       ? `<span class="warn small">Not backed up: ${plural(p.changesSinceBackup, 'change')}</span>` : '';
     return `<button class="project" data-id="${p.id}"><b>${esc(p.name)}</b>
-      <span class="muted small">${plural(p.pins.length, 'pin')}, ${fixtures}pcs, ${plural(heads, 'head')} · started ${new Date(p.created).toLocaleDateString()}</span>${warn}</button>`;
+      <span class="muted small">${plural(fixturePins(p).length, 'pin')}, ${fixtures}pcs, ${plural(heads, 'head')} · started ${new Date(p.created).toLocaleDateString()}</span>${warn}</button>`;
   }).join('') : '<p class="muted center gap-top">No surveys yet.</p>';
   list.querySelectorAll('.project').forEach((b) => { b.onclick = () => openSurvey(b.dataset.id); });
   show('view-projects');
@@ -425,6 +425,9 @@ function updateGpsUi() {
 }
 
 function pinIcon(pin) {
+  if (isPhotoSpot(pin)) {
+    return L.divIcon({ className: '', html: `<div class="spot-pin"><span>📷</span><b>${pin.n}</b></div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+  }
   const style = pin.items.length && cur.styles.find((s) => s.id === pin.items[0].s);
   const color = style ? style.color : '#777';
   const size = pin.n >= 100 ? 28 : 24;
@@ -433,7 +436,7 @@ function pinIcon(pin) {
 
 function popupHtml(pin) {
   const heads = pinHeads(cur, pin);
-  return `<b>#${pin.n}</b> · ${esc(pin.lot)}<br>${esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
+  return `<b>#${pin.n}</b> · ${esc(pin.lot)}<br>${isPhotoSpot(pin) ? '📷 Photo spot' : esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
     `${heads !== pinQty(pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
     `${pin.watt ? `<br>${esc(pin.watt)}` : ''}${pin.height ? `<br>Height ${esc(pin.height)}` : ''}` +
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
@@ -450,10 +453,11 @@ function drawPins() {
       L.marker([pin.lat, pin.lng], { icon: pinIcon(pin) }).bindPopup(popupHtml(pin)).addTo(pinLayer);
     }
   }
-  const n = cur.pins.length;
+  const n = fixturePins(cur).length;
   const h = cur.pins.reduce((a, p) => a + pinHeads(cur, p), 0);
-  $('#pin-count').textContent = `${plural(n, 'pin')} · ${plural(h, 'head')}`;
-  $('#survey-menu').classList.toggle('dot', cur.changesSinceBackup > 0 && n > 0);
+  const spots = cur.pins.length - n;
+  $('#pin-count').textContent = `${plural(n, 'pin')} · ${plural(h, 'head')}${spots ? ` · ${spots}📷` : ''}`;
+  $('#survey-menu').classList.toggle('dot', cur.changesSinceBackup > 0 && cur.pins.length > 0);
 }
 
 // ---------------- Survey screen ----------------
@@ -506,7 +510,7 @@ $('#btn-pin').onclick = () => {
   // Snapshot the position at the moment of the tap.
   const draft = {
     id: null, lat: fix.lat, lng: fix.lng, acc: fix.acc, t: Date.now(), lot: cur.curLot,
-    items: [], watt: '', height: '', cond: '', notes: '', photoFlag: false, odd: null,
+    kind: 'fixture', items: [], watt: '', height: '', cond: '', notes: '', photoFlag: false, odd: null,
   };
   openPinSheet(draft);
 };
@@ -539,20 +543,20 @@ function openPinSheet(pin) {
       <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || draft.photoFlag || (draft.odd && draft.odd.q) ? 'open' : ''}>
         <summary>More details</summary>
         <div class="inner">
-          <label class="field">Wattage / lamp
+          <label class="field fixture-only">Wattage / lamp
             <input type="text" id="ps-watt" value="${esc(draft.watt)}" placeholder="e.g. 400W MH" autocomplete="off">
             <div class="seg" id="ps-watt-recent"></div>
           </label>
-          <label class="field">Pole or mount height
+          <label class="field fixture-only">Pole or mount height
             <input type="text" id="ps-height" value="${esc(draft.height)}" placeholder="e.g. 25ft" autocomplete="off">
             <div class="seg" id="ps-height-recent"></div>
           </label>
-          <div class="field">Heads with a different lamp
+          <div class="field fixture-only">Heads with a different lamp
             <div class="muted small" style="font-weight:400">For example 1 MH head on an LED pole</div>
             <div class="row" style="align-items:center"><button class="step" id="ps-odd-m">−</button><b class="qty" id="ps-odd-q">${draft.odd ? draft.odd.q : 0}</b><button class="step" id="ps-odd-p">+</button>
               <span class="seg tight" id="ps-odd-lamp">${LAMPS.map((l) => `<button data-l="${l}" class="${draft.odd && draft.odd.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span></div>
           </div>
-          <div class="field">Condition
+          <div class="field fixture-only">Condition
             <div class="seg" id="ps-cond">${['Working', 'Out', 'Damaged'].map((c) => `<button data-c="${c}" class="${draft.cond === c ? 'on' : ''}">${c}</button>`).join('')}</div>
           </div>
           <label class="toggle"><input type="checkbox" id="ps-photo" ${draft.photoFlag ? 'checked' : ''}> 📷 I took a photo here</label>
@@ -635,12 +639,19 @@ function renderRecent(field, inputSel, boxSel) {
 
 function renderStylePicker() {
   const counts = new Map(draft.items.map((it) => [it.s, it.q]));
-  $('#ps-grid').innerHTML = cur.styles.map((s) => {
+  const spot = draft.kind === 'photo';
+  $('#ps-grid').innerHTML = `<button class="style-btn spot ${spot ? 'sel' : ''}" style="--c:#0071bc" id="ps-spot">📷 Photo spot<small>Notes and photos only, not counted</small></button>` + cur.styles.map((s) => {
     const q = counts.get(s.id);
     const meta = [s.heads > 1 ? `${s.heads} heads` : '', s.lamp].filter(Boolean).join(' · ');
     return `<button class="style-btn ${q ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}">${esc(s.name)}${meta ? `<small>${esc(meta)}</small>` : ''}${q ? `<span class="badge">${q}</span>` : ''}</button>`;
   }).join('') + '<button class="style-btn add" id="ps-newstyle">+ New style</button>';
-  $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => bump(b.dataset.s, 1); });
+  $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { draft.kind = 'fixture'; bump(b.dataset.s, 1); }; });
+  $('#ps-spot').onclick = () => {
+    draft.kind = draft.kind === 'photo' ? 'fixture' : 'photo';
+    if (draft.kind === 'photo') { draft.items = []; draft.odd = null; draft.cond = ''; const more = $('#ps-more'); if (more) more.open = true; }
+    renderStylePicker();
+    updateSaveBtn();
+  };
   $('#ps-newstyle').onclick = async () => {
     const def = await styleDialog();
     if (!def) return;
@@ -651,7 +662,10 @@ function renderStylePicker() {
   $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => `
     <div class="picked-row"><span class="name">${esc(styleName(cur, it.s))}</span>
       <button class="step" data-m="${it.s}">−</button><span class="qty">${it.q}pcs</span><button class="step" data-p="${it.s}">+</button></div>`).join('')
-    : '<p class="muted small center">Tap a style. Tap again for each extra head at this spot.</p>';
+    : spot ? '<p class="muted small center">Photo spot: add a note under More details if you like. Photos get linked when you export.</p>'
+      : '<p class="muted small center">Tap a style. Tap again for each extra head at this spot.</p>';
+  const fixtureOnly = document.querySelectorAll('.fixture-only');
+  fixtureOnly.forEach((el) => { el.hidden = spot; });
   $('#ps-picked').querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => bump(b.dataset.m, -1); });
   $('#ps-picked').querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => bump(b.dataset.p, 1); });
 }
@@ -672,10 +686,12 @@ function bump(styleId, d) {
 
 function updateSaveBtn() {
   const b = $('#ps-save');
-  if (b) b.disabled = !draft.items.length && !draft.notes.trim();
+  if (b) b.disabled = draft.kind !== 'photo' && !draft.items.length && !draft.notes.trim();
 }
 
 function savePin(isNew, keepOpen = false) {
+  if (draft.kind === 'photo') { draft.items = []; draft.odd = null; draft.cond = ''; draft.watt = ''; draft.height = ''; }
+  if (!draft.kind) draft.kind = 'fixture';
   draft.notes = draft.notes.trim();
   draft.watt = draft.watt.trim();
   draft.height = draft.height.trim();
@@ -691,7 +707,7 @@ function savePin(isNew, keepOpen = false) {
   touch();
   drawPins();
   if (!keepOpen) closeSheet();
-  if (isNew) toast(`Pin #${draft.n} saved: ${pinItemsText(cur, draft) || 'note only'}`);
+  if (isNew) toast(`Pin #${draft.n} saved: ${draft.kind === 'photo' ? 'photo spot' : pinItemsText(cur, draft) || 'note only'}`);
 }
 
 // ---------------- Move a pin ----------------
@@ -730,14 +746,12 @@ $('#survey-menu').onclick = () => {
   openSheet(`<div class="sheet-head"><h2>${esc(cur.name)}</h2><button class="btn" id="m-close">Close</button></div>
     <div class="scroll pad">
       <button class="menu-item" id="m-list">List and totals<small>Counts by lot, every pin, tap to edit</small></button>
-      <button class="menu-item" id="m-photos">Match photos<small>Link camera-roll photos to pins by time and location</small></button>
-      <button class="menu-item" id="m-export">Export and backup<small>Map PDF, summary text, KML, CSV, backup file</small>
+      <button class="menu-item" id="m-export">Export and backup<small>Map PDF with photos, summary text, KML, CSV, backup file</small>
         ${cur.changesSinceBackup > 0 && cur.pins.length ? `<small class="warn">${plural(cur.changesSinceBackup, 'change')} since the last backup</small>` : ''}</button>
       <button class="menu-item" id="m-setup">Edit survey<small>Name, styles, lots, delete</small></button>
     </div>`);
   $('#m-close').onclick = closeSheet;
   $('#m-list').onclick = openList;
-  $('#m-photos').onclick = openPhotos;
   $('#m-export').onclick = openExport;
   $('#m-setup').onclick = () => { closeSheet(); openSetup(cur); };
 };
@@ -752,7 +766,7 @@ function openList() {
     <div class="scroll pad">
       <pre class="summary">${esc(totalsPart)}</pre>
       <h3>Pins (${pins.length})</h3>
-      ${pins.map((p) => `<button class="pin-row" data-id="${p.id}"><b>#${p.n}</b> ${esc(pinItemsText(cur, p) || 'note only')}
+      ${pins.map((p) => `<button class="pin-row" data-id="${p.id}"><b>#${p.n}</b> ${isPhotoSpot(p) ? '📷 Photo spot' : esc(pinItemsText(cur, p) || 'note only')}
         <div class="t">${esc(p.lot)} · ${fmtTime(p.t)}${p.cond ? ' · ' + esc(p.cond) : ''}${p.watt ? ' · ' + esc(p.watt) : ''}${p.odd && p.odd.q ? ' · mixed: ' + esc(oddText(cur, p)) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}${p.photos && p.photos.length ? ' · 📷' + p.photos.length : p.photoFlag ? ' · 📷?' : ''}</div></button>`).join('')}
     </div>`);
   $('#l-close').onclick = closeSheet;
@@ -765,57 +779,6 @@ function openList() {
     };
   });
 }
-
-// ---------------- Photos ----------------
-let photoMatches = [];
-function openPhotos() {
-  const linked = cur.pins.reduce((a, p) => a + (p.photos ? p.photos.length : 0), 0);
-  const flagged = cur.pins.filter((p) => p.photoFlag && !(p.photos && p.photos.length)).length;
-  openSheet(`<div class="sheet-head"><h2>Match photos</h2><button class="btn" id="ph-close">Close</button></div>
-    <div class="scroll pad">
-      <p>Pick the photos you took during this survey. The app reads only each photo's time and location to find its pin. The photos stay in your camera roll.</p>
-      <p class="muted small">${linked} photo${linked === 1 ? '' : 's'} linked so far. ${flagged} pin${flagged === 1 ? '' : 's'} marked "took a photo" with no photo linked yet.</p>
-      <button class="btn primary big" id="ph-pick">Choose photos</button>
-      <div id="ph-results"></div>
-    </div>
-    <div class="sheet-foot" id="ph-foot" hidden><button class="btn primary" id="ph-save">Save links</button></div>`);
-  $('#ph-close').onclick = closeSheet;
-  $('#ph-pick').onclick = () => $('#file-photos').click();
-}
-
-$('#file-photos').onchange = async (e) => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  if (!files.length) return;
-  $('#ph-results').innerHTML = '<p class="muted">Reading photos…</p>';
-  const photos = [];
-  for (const f of files) {
-    let ex = {};
-    try { ex = readExif(await f.slice(0, 256 * 1024).arrayBuffer()); } catch { ex = {}; }
-    photos.push({ name: f.name, t: ex.t ?? f.lastModified, fromFile: ex.t === undefined, lat: ex.lat, lng: ex.lng });
-  }
-  photos.sort((a, b) => a.t - b.t);
-  photoMatches = matchPhotos(photos, cur.pins);
-  const opts = (sel) => `<option value="">Not linked</option>` + cur.pins.map((p) =>
-    `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>#${p.n} ${esc(pinItemsText(cur, p))} (${fmtTime(p.t)})</option>`).join('');
-  const anyFile = photos.some((p) => p.fromFile);
-  $('#ph-results').innerHTML = (anyFile ? '<p class="small" style="color:var(--yellow)">Some photos had no capture time inside, so their file date was used. Double-check those.</p>' : '') +
-    photoMatches.map((m, i) => `<div class="photo-row"><b>${esc(m.name)}</b> <span class="muted small">${fmtTime(m.t)}${m.fromFile ? ' (file date)' : ''}</span>
-      <div class="how">${m.pinId ? 'Matched by ' : ''}${esc(m.how)}</div><select data-i="${i}">${opts(m.pinId)}</select></div>`).join('');
-  $('#ph-results').querySelectorAll('select').forEach((s) => { s.onchange = () => { photoMatches[+s.dataset.i].pinId = s.value || null; }; });
-  $('#ph-foot').hidden = false;
-  $('#ph-save').onclick = () => {
-    const names = new Set(photoMatches.map((m) => m.name));
-    for (const p of cur.pins) p.photos = (p.photos || []).filter((x) => !names.has(x.name));
-    let n = 0;
-    for (const m of photoMatches) {
-      const pin = m.pinId && cur.pins.find((p) => p.id === m.pinId);
-      if (pin) { pin.photos.push({ name: m.name, t: m.t }); n++; }
-    }
-    touch(); drawPins(); closeSheet();
-    toast(`${n} photo${n === 1 ? '' : 's'} linked`);
-  };
-};
 
 // ---------------- Export ----------------
 function fileFor(kind) {
@@ -866,7 +829,31 @@ function pdfPhotoStatus() {
   const matched = list.filter((p) => p.pinId && p.how !== 'linked earlier').length;
   const none = list.length - linked - matched;
   const gps = list.filter((p) => Number.isFinite(p.lat)).length;
-  return `${plural(list.length, 'photo')}: ${linked} linked earlier, ${matched} matched by time or GPS, ${none} not matched. ${gps} have GPS.`;
+  return `${plural(list.length, 'photo')}: ${linked} linked earlier, ${matched} matched by time or GPS, ${none} not matched. ${gps} with GPS. Links are saved to the pins.`;
+}
+
+// Save the current photo links onto the pins (names and times only; the photos stay in the camera roll).
+function applyPhotoLinks(list) {
+  const names = new Set(list.map((m) => m.name));
+  for (const p of cur.pins) p.photos = (p.photos || []).filter((x) => !names.has(x.name));
+  for (const m of list) {
+    const pin = m.pinId && cur.pins.find((p) => p.id === m.pinId);
+    if (pin) pin.photos.push({ name: m.name, t: m.t });
+  }
+  touch();
+  drawPins();
+}
+
+function photoReviewHtml() {
+  const list = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
+  if (!list.length) return '';
+  const label = (p) => `#${p.n} ${isPhotoSpot(p) ? 'Photo spot' + (p.notes ? ': ' + p.notes : '') : pinItemsText(cur, p)}`;
+  const pins = [...cur.pins].sort((a, b) => a.n - b.n);
+  return `<details class="review"><summary>Review matches</summary>
+    ${list.map((m, i) => `<div class="photo-row"><b>${esc(m.name)}</b> <span class="muted small">${fmtTime(m.t)}${m.fromFile ? ' (file date)' : ''}</span>
+      <div class="how">${m.pinId ? 'Matched by ' : ''}${esc(m.how)}</div>
+      <select data-pi="${i}"><option value="">Not linked</option>${pins.map((p) => `<option value="${p.id}" ${p.id === m.pinId ? 'selected' : ''}>${esc(label(p))} (${fmtTime(p.t)})</option>`).join('')}</select></div>`).join('')}
+  </details>`;
 }
 
 async function readPhotoMeta(files) {
@@ -886,7 +873,9 @@ $('#file-pdf-photos').onchange = async (e) => {
   toast('Reading photos…', 10000);
   const meta = await readPhotoMeta(files);
   pdfPhotos = { projectId: cur.id, list: assignPhotos(meta, cur).map((m, i) => ({ ...m, file: meta[i].file })) };
-  toast(`${plural(files.length, 'photo')} ready for the PDF`);
+  applyPhotoLinks(pdfPhotos.list);
+  const linkedN = pdfPhotos.list.filter((m) => m.pinId).length;
+  toast(`${plural(files.length, 'photo')} ready for the PDF, ${linkedN} linked to pins${linkedN < files.length ? '. Check Review matches for the rest' : ''}`, 3500);
   openExport();
 };
 
@@ -904,7 +893,8 @@ function openExport() {
         <div class="seg" id="x-base"><button data-b="sat" class="on">Satellite</button><button data-b="street">Street map</button></div>
         <div class="pdf-photos"><div id="x-photo-status" class="small">${pdfPhotoStatus()}</div>
           <div class="row"><button class="btn" id="x-photos" style="flex:1">${pdfPhotos.list.length ? 'Choose different photos' : 'Add photos from camera roll'}</button>
-          ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div></div>
+          ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div>
+          ${photoReviewHtml()}</div>
         <div class="row"><button class="btn primary" data-pdf="dl" style="flex:1">Download PDF</button>
         ${shareOk ? '<button class="btn" data-pdf="sh" style="flex:1">Share PDF</button>' : ''}</div></div>
       <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>
@@ -924,6 +914,15 @@ function openExport() {
     drawPins();
   };
   $('#x-photos').onclick = () => $('#file-pdf-photos').click();
+  $('#sheet').querySelectorAll('[data-pi]').forEach((sel) => {
+    sel.onchange = () => {
+      const m = pdfPhotos.list[+sel.dataset.pi];
+      m.pinId = sel.value || null;
+      m.how = m.pinId ? 'your choice' : 'not linked';
+      applyPhotoLinks(pdfPhotos.list);
+      $('#x-photo-status').textContent = pdfPhotoStatus();
+    };
+  });
   if ($('#x-photos-clear')) $('#x-photos-clear').onclick = () => { pdfPhotos = { projectId: cur.id, list: [] }; openExport(); };
   $('#sheet').querySelectorAll('[data-dl]').forEach((b) => { b.onclick = () => { download(fileFor(b.dataset.dl)); markBackup(b.dataset.dl); }; });
   $('#sheet').querySelectorAll('[data-sh]').forEach((b) => {

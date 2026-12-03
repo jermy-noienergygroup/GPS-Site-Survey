@@ -37,6 +37,10 @@ function fakeProject() {
   add('Entrance', 40.084605, -74.20398, [{ s: 's4', q: 1 }]);
   add('Entrance', 40.08455, -74.2032, [{ s: 's3', q: 1 }, { s: 's2', q: 2 }], { notes: 'Sign lights on pole' });
   pins[44].photos = [{ name: 'linked-earlier.jpg', t: t0 }];
+  // Two photo spots (no fixtures): one with a note.
+  add('Lot A', 40.08515, -74.2049, [], { kind: 'photo', notes: 'Lot overview' });
+  add('Building', 40.08690, -74.2040, [], { kind: 'photo' });
+  pins.forEach((p) => { if (!p.kind) p.kind = 'fixture'; });
   return { schema: 2, id: 'demo', name: 'Ocean County Mall Exterior, 1201 Hooper Ave, Toms River, NJ 08753', created: t0, updated: t0, styles, lots: ['Lot A', 'Lot B', 'Building', 'Entrance'], curLot: 'Lot A', pins, nextN: n, lastBackup: null, changesSinceBackup: 12 };
 }
 
@@ -53,6 +57,7 @@ const specs = [
   { name: 'unmatched.jpg', t: t0 + 50 * 3600000, lat: 40.0838, lng: -74.2075, color: '#888' },
   { name: 'pin50.jpg', t: P(50).t + 10000, lat: P(50).lat, lng: P(50).lng, color: '#a7a' },
   { name: 'pin26.jpg', t: P(26).t + 10000, lat: P(26).lat, lng: P(26).lng, color: '#c88' },
+  { name: 'spot51.jpg', t: P(51).t + 10000, lat: P(51).lat, lng: P(51).lng, color: '#6ab' },
 ];
 writeFileSync(`${OUT}/photos/spec.json`, JSON.stringify(specs));
 execFileSync('python3', ['-c', `

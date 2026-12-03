@@ -80,18 +80,25 @@ await page.click('.pin-row >> text=#1');
 await page.click('[data-p]');
 await page.click('#ps-save');
 
-// Photos
-await page.click('#survey-menu');
-await page.click('#m-photos');
-await page.setInputFiles('#file-photos', ['tests/fixtures/gps.jpg', 'tests/fixtures/nogps.jpg']);
-await page.waitForSelector('.photo-row');
-await page.screenshot({ path: '/tmp/shots/6-photos.png' });
-await page.click('#ph-save');
+// Photo spot pin
+await page.click('#btn-pin');
+await page.click('#ps-spot');
+await page.fill('#ps-notes', 'Lot overview');
+await page.click('#ps-save');
 
-// Export
+// Export: photos are picked here, linked to pins, and can be reviewed.
 await page.click('#survey-menu');
 await page.click('#m-export');
-await page.screenshot({ path: '/tmp/shots/7-export.png' });
+await page.setInputFiles('#file-pdf-photos', ['tests/fixtures/gps.jpg', 'tests/fixtures/nogps.jpg']);
+await page.waitForSelector('details.review');
+await page.click('details.review summary');
+await page.screenshot({ path: '/tmp/shots/6-export-photos.png', fullPage: false });
+const linkedBefore = await page.evaluate(() => window.__gss.cur.pins.reduce((a, p) => a + p.photos.length, 0));
+// Re-link the second photo to the photo spot by hand.
+const spotId = await page.evaluate(() => window.__gss.cur.pins.find((p) => p.kind === 'photo').id);
+await page.selectOption('[data-pi="1"]', spotId);
+const spotPhotos = await page.evaluate(() => window.__gss.cur.pins.find((p) => p.kind === 'photo').photos.map((x) => x.name));
+console.log('linked after pick:', linkedBefore, '| spot photos after manual link:', spotPhotos);
 const dl = page.waitForEvent('download');
 await page.click('[data-dl="kml"]');
 const kml = await dl;

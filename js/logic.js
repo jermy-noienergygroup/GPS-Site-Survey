@@ -4,8 +4,9 @@
 // Project: { schema, id, name, created, updated, styles[], lots[], curLot, pins[], nextN,
 //            lastBackup, changesSinceBackup }
 // Style:   { id, name, color, heads (per unit, >=1), lamp ('LED' | 'MH' | 'HPS' | other text | '') }
-// Pin:     { id, n, t, lat, lng, acc, lot, items: [{ s: styleId, q }], watt, height, cond, notes,
-//            photoFlag, photos: [{ name, t }], moved, odd: { q, lamp } | null }
+// Pin:     { id, n, kind ('fixture' | 'photo'), t, lat, lng, acc, lot, items: [{ s: styleId, q }], watt, height,
+//            cond, notes, photoFlag, photos: [{ name, t }], moved, odd: { q, lamp } | null }
+// A 'photo' pin (photo spot) marks where photos or notes were taken; it has no fixtures and is left out of counts.
 // `odd` = heads on this pin whose lamp differs from the style's lamp (e.g. 1 MH head on an LED pole).
 
 export const SCHEMA = 2;
@@ -130,6 +131,7 @@ export function migrateProject(p) {
   }
   for (const pin of p.pins) {
     if (pin.odd === undefined) pin.odd = null;
+    if (pin.kind !== 'fixture' && pin.kind !== 'photo') pin.kind = pin.items && pin.items.length ? 'fixture' : 'photo';
     if (!Array.isArray(pin.photos)) pin.photos = [];
     if (!Array.isArray(pin.items)) pin.items = [];
     for (const k of ['watt', 'height', 'cond', 'notes']) if (typeof pin[k] !== 'string') pin[k] = pin[k] ? String(pin[k]) : '';
@@ -141,6 +143,14 @@ export function migrateProject(p) {
   if (!p.updated) p.updated = p.created || Date.now();
   p.schema = SCHEMA;
   return p;
+}
+
+export function isPhotoSpot(pin) {
+  return pin.kind === 'photo';
+}
+
+export function fixturePins(project) {
+  return project.pins.filter((p) => !isPhotoSpot(p));
 }
 
 export function styleById(project, id) {
@@ -220,8 +230,9 @@ export function lampCounts(project, pins) {
       add(pin.odd.lamp, q);
     }
   }
-  const rank = (k) => (LAMPS.includes(k) ? LAMPS.indexOf(k) : k === 'Lamp not set' ? 99 : 50);
-  return [...m.entries()].filter(([, q]) => q > 0).sort((a, b) => rank(a[0]) - rank(b[0])).map(([lamp, qty]) => ({ lamp, qty }));
+  // Lamp type is optional: heads with no lamp set are left out of this breakdown (they stay in the head total).
+  const rank = (k) => (LAMPS.includes(k) ? LAMPS.indexOf(k) : 50);
+  return [...m.entries()].filter(([k, q]) => q > 0 && k !== 'Lamp not set').sort((a, b) => rank(a[0]) - rank(b[0])).map(([lamp, qty]) => ({ lamp, qty }));
 }
 
 export function rowLabel(r) {
@@ -233,7 +244,8 @@ export function rowLabel(r) {
 
 // Everything a report needs, computed once. Used by the text summary and the PDF.
 export function buildReport(project) {
-  const pins = project.pins;
+  const pins = fixturePins(project);
+  const spotsAll = project.pins.filter(isPhotoSpot);
   const lotOrder = (l) => project.lots.indexOf(l);
   const lotsUsed = project.lots.filter((l) => pins.some((p) => p.lot === l));
   const sum = (ps, f) => ps.reduce((a, p) => a + f(p), 0);
@@ -242,7 +254,7 @@ export function buildReport(project) {
     return { name, pins: ps.length, units: sum(ps, pinQty), heads: sum(ps, (p) => pinHeads(project, p)), rows: tally(project, ps), lamps: lampCounts(project, ps) };
   });
   const sorted = [...pins].sort((a, b) => lotOrder(a.lot) - lotOrder(b.lot) || a.n - b.n);
-  const times = pins.map((p) => p.t);
+  const times = project.pins.map((p) => p.t);
   return {
     name: project.name,
     date: times.length ? new Date(Math.min(...times)) : null,
@@ -256,8 +268,9 @@ export function buildReport(project) {
     bad: sorted.filter((p) => p.cond === 'Out' || p.cond === 'Damaged'),
     mixed: sorted.filter((p) => p.odd && p.odd.q > 0),
     notes: sorted.filter((p) => p.notes),
-    photoCount: sum(pins, (p) => (p.photos ? p.photos.length : 0)),
+    photoCount: sum(project.pins, (p) => (p.photos ? p.photos.length : 0)),
     sorted,
+    spots: [...spotsAll].sort((a, b) => a.n - b.n),
   };
 }
 
@@ -294,9 +307,16 @@ function rowsText(rows) {
 }
 
 function lampsText(lamps, heads) {
-  if (!lamps.length || lamps.every((l) => l.lamp === 'Lamp not set')) return [];
-  if (lamps.length === 1) return [`Heads: ${heads}pcs, ${lamps[0].lamp}.`];
+  if (!lamps.length) return [];
+  if (lamps.length === 1 && lamps[0].qty === heads) return [`Heads: ${heads}pcs, ${lamps[0].lamp}.`];
   return [`Heads: ${heads}pcs total`, ...lamps.map((l) => `- ${l.qty}pcs, ${l.lamp}`)];
+}
+
+export function spotLine(pin) {
+  const parts = [`#${pin.n}`];
+  if (pin.notes) parts.push(`"${pin.notes}"`);
+  if (pin.photos && pin.photos.length) parts.push(`photos: ${pin.photos.map((p) => p.name).join(', ')}`);
+  return parts.join(' | ');
 }
 
 export function pinDetailLine(project, pin) {
@@ -317,7 +337,10 @@ export function pinDetailLine(project, pin) {
 export function summaryText(project) {
   const r = buildReport(project);
   const lines = [project.name];
-  if (r.pinCount) lines.push(`Surveyed ${fmtDate(r.date)}, ${plural(r.pinCount, 'pin')}, ${r.units}pcs, ${plural(r.heads, 'head')}`);
+  if (r.pinCount || r.spots.length) {
+    lines.push(`Surveyed ${fmtDate(r.date)}, ${plural(r.pinCount, 'pin')}, ${r.units}pcs, ${plural(r.heads, 'head')}` +
+      (r.spots.length ? `, ${plural(r.spots.length, 'photo spot')}` : ''));
+  }
   lines.push('');
   if (r.multiLot) {
     for (const lot of r.lots) {
@@ -343,6 +366,11 @@ export function summaryText(project) {
   if (r.notes.length) {
     lines.push('', 'Pins with notes');
     for (const p of r.notes) lines.push(`- #${p.n}${lotTag(p)}: "${p.notes}"`);
+  }
+
+  if (r.spots.length) {
+    lines.push('', 'Photo spots');
+    for (const p of r.spots) lines.push(`- ${spotLine(p)}`);
   }
 
   lines.push('', 'Pin details');
@@ -377,7 +405,11 @@ export function toCSV(project) {
         p.watt || '', p.height || '', p.cond || '', p.notes || '', (p.photos || []).map((x) => x.name).join(' '),
       ];
     };
-    if (!p.items.length) rows.push(common(null, true));
+    if (!p.items.length) {
+      const row = common(null, true);
+      if (isPhotoSpot(p)) row[3] = 'Photo spot';
+      rows.push(row);
+    }
     p.items.forEach((it, i) => rows.push(common(it, i === 0)));
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
@@ -411,7 +443,7 @@ export function toKML(project) {
       const styleRef = p.items.length ? `s${p.items[0].s}` : 'empty';
       const h = pinHeads(project, p);
       const desc = [
-        pinItemsText(project, p) || '(no fixture)',
+        isPhotoSpot(p) ? 'Photo spot' : pinItemsText(project, p) || '(no fixture)',
         h !== pinQty(p) && `Heads: ${h}`,
         p.odd && p.odd.q && `Mixed lamps: ${oddText(project, p)}`,
         p.watt && `Wattage: ${p.watt}`,
@@ -422,7 +454,8 @@ export function toKML(project) {
         `GPS accuracy: ±${toFt(p.acc)}ft`,
         `Time: ${fmtTime(p.t)}`,
       ].filter(Boolean).map(xml).join('<br/>');
-      out.push(`<Placemark><name>#${p.n} ${xml(p.items.map((it) => `${it.q}pcs ${styleName(project, it.s)}`).join(', '))}</name>` +
+      const title = isPhotoSpot(p) ? 'Photo spot' : p.items.map((it) => `${it.q}pcs ${styleName(project, it.s)}`).join(', ');
+      out.push(`<Placemark><name>#${p.n} ${xml(title)}</name>` +
         `<description><![CDATA[${desc}]]></description><styleUrl>#${styleRef}</styleUrl>` +
         `<Point><coordinates>${p.lng.toFixed(7)},${p.lat.toFixed(7)},0</coordinates></Point></Placemark>`);
     }
