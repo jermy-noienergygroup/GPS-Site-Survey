@@ -194,3 +194,6 @@ pre.summary { white-space: pre-wrap; background: #fff; border: 1px solid var(--l
 .style-btn.spot { grid-column: 1 / -1; min-height: 54px; }
 details.review { margin-top: 8px; }
 details.review summary { font-weight: 600; padding: 6px 0; }
+
+.pdf-ready { margin: 10px 0 2px; font-weight: 600; color: #1a6b2c; }
+.btn.ghost.small { min-height: 36px; margin-top: 6px; font-size: 14px; }

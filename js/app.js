@@ -238,7 +238,16 @@ function renderSetupChips() {
     b.onclick = async () => {
       const st = setupDraft.styles[+b.dataset.rn];
       const name = await askText('Rename style', '', st.name);
-      if (name && !setupDraft.styles.some((x) => x !== st && x.name.toLowerCase() === name.toLowerCase())) { st.name = name; renderSetupChips(); }
+      if (!name || setupDraft.styles.some((x) => x !== st && x.name.toLowerCase() === name.toLowerCase())) return;
+      // Heads and lamp follow the new name unless you had set them by hand.
+      const before = guessStyleMeta(st.name);
+      const after = guessStyleMeta(name);
+      const changed = [];
+      if (st.heads === before.heads && after.heads !== st.heads) { st.heads = after.heads; changed.push(plural(after.heads, 'head')); }
+      if ((st.lamp || '') === before.lamp && after.lamp !== (st.lamp || '')) { st.lamp = after.lamp; changed.push(after.lamp || 'no lamp type'); }
+      st.name = name;
+      renderSetupChips();
+      if (changed.length) toast(`Updated to match the new name: ${changed.join(', ')}. Check, then Save.`, 4000);
     };
   });
   $('#setup-lots').innerHTML = setupDraft.lots.map((l, i) => `<span class="chip">${esc(l)}${usedLots.has(l) ? '' :
@@ -818,6 +827,22 @@ function canShareFiles() {
   } catch { return false; }
 }
 
+// The last built PDF, kept until the survey, map type or photo choice changes.
+let readyPdf = null;
+function pdfStamp() {
+  const n = pdfPhotos.projectId === cur.id ? pdfPhotos.list.map((m) => m.name + ':' + (m.pinId || '')).join(',') : '';
+  return `${cur.id}|${cur.updated}|${pdfBase}|${n}`;
+}
+function pdfReadyHtml(shareOk) {
+  const ready = readyPdf && readyPdf.stamp === pdfStamp();
+  if (!ready) return '<div class="row"><button class="btn primary" id="x-pdf-build" style="flex:1">Create PDF</button></div>';
+  const mb = (readyPdf.f.bytes.length / 1048576).toFixed(1);
+  return `<div class="pdf-ready small">PDF ready, ${mb} MB${shareOk ? '. Share opens your phone\'s share sheet, with Save to Files.' : ''}</div>
+    <div class="row">${shareOk ? '<button class="btn primary" id="x-pdf-share" style="flex:1">Share PDF</button>' : ''}
+    <button class="btn ${shareOk ? '' : 'primary'}" id="x-pdf-dl" style="flex:1">Download</button></div>
+    <button class="btn ghost small" id="x-pdf-rebuild">Create again</button>`;
+}
+
 // Photos picked for the PDF are kept only in memory, for the current survey, until the app closes.
 let pdfPhotos = { projectId: null, list: [] };
 let pdfBase = 'sat';
@@ -895,8 +920,7 @@ function openExport() {
           <div class="row"><button class="btn" id="x-photos" style="flex:1">${pdfPhotos.list.length ? 'Choose different photos' : 'Add photos from camera roll'}</button>
           ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div>
           ${photoReviewHtml()}</div>
-        <div class="row"><button class="btn primary" data-pdf="dl" style="flex:1">Download PDF</button>
-        ${shareOk ? '<button class="btn" data-pdf="sh" style="flex:1">Share PDF</button>' : ''}</div></div>
+        ${pdfReadyHtml(shareOk)}</div>
       <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>
         ${navigator.share ? '<button class="btn" id="x-sharetext" style="flex:1">Share summary text</button>' : ''}</div>
       ${rows.map(([k, label, sub]) => `<div class="list-block"><b>${label}</b><div class="muted small">${sub}</div>
@@ -928,34 +952,39 @@ function openExport() {
   $('#sheet').querySelectorAll('[data-sh]').forEach((b) => {
     b.onclick = async () => {
       const f = fileFor(b.dataset.sh);
-      if (await share(f)) markBackup(b.dataset.sh); else { toast('Sharing not available, downloading instead'); download(f); markBackup(b.dataset.sh); }
+      if (await share(f)) markBackup(b.dataset.sh); else toast('Sharing did not open. Try again, or use Download.', 4000);
     };
   });
   $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.b === pdfBase));
   $('#x-base').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { pdfBase = b.dataset.b; $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
+    b.onclick = () => { if (pdfBase !== b.dataset.b) { pdfBase = b.dataset.b; openExport(); } };
   });
-  $('#sheet').querySelectorAll('[data-pdf]').forEach((b) => {
-    b.onclick = async () => {
-      if (!cur.pins.length) { toast('No pins yet'); return; }
-      const btns = $('#sheet').querySelectorAll('[data-pdf]');
-      btns.forEach((x) => { x.disabled = true; });
-      try {
-        const { buildMapPdf } = await import('./pdf.js');
-        const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
-        const bytes = await buildMapPdf(cur, { base: pdfBase, photos, onProgress: (m) => toast(m, 20000) });
-        const f = { name: `${safeFileName(cur.name)}-map-${new Date().toISOString().slice(0, 10)}.pdf`, type: 'application/pdf', bytes };
-        toast('PDF ready');
-        if (b.dataset.pdf === 'sh' && await share(f)) return;
-        download(f);
-      } catch (e) {
-        console.error(e);
-        toast('PDF failed: ' + (e && e.message ? e.message : e), 5000);
-      } finally {
-        btns.forEach((x) => { x.disabled = false; });
-      }
+  const buildPdf = async () => {
+    if (!cur.pins.length) { toast('No pins yet'); return; }
+    const b = $('#x-pdf-build') || $('#x-pdf-rebuild');
+    if (b) { b.disabled = true; b.textContent = 'Creating…'; }
+    try {
+      const { buildMapPdf } = await import('./pdf.js');
+      const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
+      const bytes = await buildMapPdf(cur, { base: pdfBase, photos, onProgress: (m) => toast(m, 20000) });
+      readyPdf = { stamp: pdfStamp(), f: { name: `${safeFileName(cur.name)}-map-${new Date().toISOString().slice(0, 10)}.pdf`, type: 'application/pdf', bytes } };
+      toast('PDF ready');
+      openExport();
+    } catch (e) {
+      console.error(e);
+      toast('PDF failed: ' + (e && e.message ? e.message : e), 5000);
+      if (b) { b.disabled = false; b.textContent = 'Create PDF'; }
+    }
+  };
+  if ($('#x-pdf-build')) $('#x-pdf-build').onclick = buildPdf;
+  if ($('#x-pdf-rebuild')) $('#x-pdf-rebuild').onclick = buildPdf;
+  if ($('#x-pdf-dl')) $('#x-pdf-dl').onclick = () => download(readyPdf.f);
+  if ($('#x-pdf-share')) {
+    $('#x-pdf-share').onclick = async () => {
+      // No silent fallback to a download: that is what attached a dead blob: link to shared files.
+      if (!(await share(readyPdf.f))) toast('Sharing did not open. Try again, or use Download.', 4000);
     };
-  });
+  }
   $('#x-copy').onclick = async () => {
     try { await navigator.clipboard.writeText(summaryText(cur)); toast('Summary copied'); } catch { toast('Copy failed: long-press the text below instead'); }
   };

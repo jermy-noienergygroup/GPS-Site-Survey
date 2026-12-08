@@ -105,8 +105,10 @@ async function exportPdf(page, file, photoFiles = []) {
     await page.waitForFunction(() => /photos?:/.test(document.querySelector('#x-photo-status')?.textContent || ''));
     console.log('photo status:', await page.textContent('#x-photo-status'));
   }
-  const dl = page.waitForEvent('download', { timeout: 90000 });
-  await page.click('[data-pdf="dl"]');
+  await page.click('#x-pdf-build');
+  await page.waitForSelector('#x-pdf-dl', { timeout: 90000 });
+  const dl = page.waitForEvent('download', { timeout: 30000 });
+  await page.click('#x-pdf-dl');
   await (await dl).saveAs(file);
   await page.click('#x-close');
 }

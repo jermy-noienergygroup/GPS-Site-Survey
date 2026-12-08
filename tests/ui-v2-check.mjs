@@ -27,6 +27,20 @@ await page.click('[data-lamp="2|LED"]'); // wall pack -> LED
 await page.screenshot({ path: '/tmp/shots2/1-setup.png' });
 const heads = await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent));
 assert.deepEqual(heads, ['2', '3', '1']);
+// Renaming a style updates its head count when it was only guessed from the old name.
+await page.fill('#setup-style-input', '2 Head Knuckle flood');
+await page.click('#setup-style-add');
+assert.equal((await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent)))[3], '2');
+await page.click('[data-rn="3"]');
+await page.fill('#dlg-in', 'Knuckle flood bulb');
+await page.click('#dlg-ok');
+assert.equal((await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent)))[3], '1');
+// ...but a head count set by hand is kept.
+await page.click('[data-hp="3"]');
+await page.click('[data-rn="3"]');
+await page.fill('#dlg-in', 'Knuckle flood');
+await page.click('#dlg-ok');
+assert.equal((await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent)))[3], '2');
 await page.click('#setup-save');
 await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 
