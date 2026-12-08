@@ -813,7 +813,8 @@ async function share(f) {
   // Some apps reject unusual types; plain text is the safest for sharing.
   const file = new File([f.bytes || f.text], f.name, { type: f.type === 'application/vnd.google-earth.kml+xml' ? 'application/octet-stream' : f.type });
   try {
-    await navigator.share({ files: [file], title: f.name });
+    // Files only: on iPhone, adding a title or text makes WhatsApp and others post the blob: address as a caption.
+    await navigator.share({ files: [file] });
     return true;
   } catch (e) {
     if (e && e.name === 'AbortError') return true;

@@ -279,11 +279,14 @@ async function drawPoster(project, report, base, photos, logo, onProgress) {
   const subY = 194;
   let ty = subY - 52 - (tl.length - 1) * ts * 1.05;
   for (const l of tl) { ctx.fillText(l, tx, ty); ty += ts * 1.05; }
-  ctx.font = `600 30px ${BODY}`;
+  let subSize = 30;
+  ctx.font = `600 ${subSize}px ${BODY}`;
   ctx.fillStyle = '#cfe0ee';
   const sub = [fmtDate(report.date), plural(report.pinCount, 'pin'), `${report.units}pcs`, plural(report.heads, 'head')]
     .concat(report.spots.length ? [plural(report.spots.length, 'photo spot')] : [])
     .concat(report.photoUsed ? [plural(report.photoUsed, 'photo')] : []).join('   ·   ');
+  // Shrink the subtitle to fit rather than cutting it off.
+  while (subSize > 20 && ctx.measureText(sub).width > titleW) { subSize -= 1; ctx.font = `600 ${subSize}px ${BODY}`; }
   ctx.fillText(fitText(ctx, sub, titleW), tx, subY);
 
   // Map background (tiles, or a plain grid when offline).
