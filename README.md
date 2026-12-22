@@ -31,7 +31,7 @@ Surveys are saved in the phone's browser storage. The ☰ button shows an amber 
 
 ## OneDrive
 
-Hidden until `clientId` is filled in in `js/config.js`. Once you sign in with a work account, the app does two things in its own OneDrive folder (Apps):
+Set up in `js/config.js` (an empty `clientId` hides it). Once you sign in with a work account, the app does two things in its own OneDrive folder (Apps):
 
 - **Current surveys:** one file per survey, always its current state. Readable at the top (counts, pins, short change list), with everything needed to carry on underneath. Saved a few seconds after each change. A green dot means everything is saved; *Open from OneDrive* brings a survey back on any phone. Deleting a survey from the phone leaves its file.
 - **Completed:** Export → *Finish survey* saves the exact PDF you just made, the full-size photos chosen for it (named by pin, in a Photos folder), and the summary, KML, CSV and backup file. You can keep editing and finish again.
@@ -43,7 +43,7 @@ With no signal, changes and finished files wait on the phone. Microsoft ends bro
 1. New registration, `GPS Site Survey`, single tenant.
 2. Platform **Single-page application**, redirect URI `https://jermy-noienergygroup.github.io/GPS-Site-Survey/` (exact, with the final slash).
 3. API permissions, Microsoft Graph, **delegated**: `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile`. No client secret.
-4. Put the Application (client) ID in `js/config.js`.
+4. Put the Application (client) ID and Directory (tenant) ID in `js/config.js`.
 
 The app works with no signal once it has been opened online once. Map tiles you have already looked at are cached; new areas need signal, but pinning works without the map.
 
