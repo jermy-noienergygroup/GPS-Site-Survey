@@ -7,9 +7,10 @@
 // Item: { op: 'survey-del', pid, project }                    the whole survey as it was
 //       { op: 'pin-del' | 'pin-edit', pid, pin, styles }      the pin as it was, plus the styles it used
 //       { op: 'setup', pid, name, styles, lots }              name, styles and lots as they were
-import { migrateProject, plural, PALETTE } from './logic.js';
+import { migrateProject, plural, summaryText, fmtTime, PALETTE } from './logic.js';
 
-export const HISTORY_DAYS = 62;
+export const HISTORY_DAYS = 30;
+export const HISTORY_MAX = 20;
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -22,6 +23,20 @@ export function localDate(t = Date.now()) {
 
 export function buildBackup(projects, t = Date.now()) {
   return { app: 'gps-site-survey', backup: 1, exported: new Date(t).toISOString(), projects };
+}
+
+// The one file per survey kept in OneDrive: readable at the top, and everything needed to carry on underneath.
+// It is also a normal backup file, so "Restore from file" can open it.
+export function buildCurrentState(project, changes = [], finishedAt = null, t = Date.now()) {
+  return {
+    app: 'gps-site-survey',
+    survey: project.name,
+    saved: fmtTime(t),
+    finished: finishedAt,
+    currentState: summaryText(project).split('\n'),
+    recentChanges: changes.slice(0, HISTORY_MAX).map((e) => `${fmtTime(e.t)}: ${e.title}`),
+    projects: [project],
+  };
 }
 
 // Surveys inside a backup file: the all-surveys file, a single survey, or a plain list. Null if it is neither.

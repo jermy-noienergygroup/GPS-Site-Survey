@@ -23,11 +23,27 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 
 ## Where the data lives
 
-Surveys are saved in the phone's browser storage only. The ☰ button shows an amber dot and the survey list shows "Not backed up" when there are changes since the last backup, and a daily banner offers a one-tap backup; the first screen also says whether the phone keeps the storage permanently. Nothing is sent to GitHub or any server. Clearing the browser's site data deletes them, so **back up** after each survey:
+Surveys are saved in the phone's browser storage. The ☰ button shows an amber dot and the survey list shows "Not backed up" when there are changes since the last backup, and a daily banner offers a one-tap backup; the first screen also says whether the phone keeps the storage permanently. Nothing is sent to GitHub or any server, except your own OneDrive if you connect it. Clearing the browser's site data deletes them, so **back up** after each survey:
 
 - **Back up all** (first screen) saves every survey to one file. Export → Backup still saves a single survey.
 - **Restore from file** takes either kind, on any phone. It only adds surveys and pins that are missing; nothing on the phone is changed or removed. Pins deleted since the backup come back.
-- **Recent changes** lists edits and deletions from the last 2 months with an Undo for each. It is kept on that phone only (IndexedDB `gss-history`) and is not part of the backup file.
+- **Recent changes** lists the last 20 edits and deletions per survey, for 30 days, with an Undo for each. It is kept on that phone.
+
+## OneDrive
+
+Hidden until `clientId` is filled in in `js/config.js`. Once you sign in with a work account, the app does two things in its own OneDrive folder (Apps):
+
+- **Current surveys:** one file per survey, always its current state. Readable at the top (counts, pins, short change list), with everything needed to carry on underneath. Saved a few seconds after each change. A green dot means everything is saved; *Open from OneDrive* brings a survey back on any phone. Deleting a survey from the phone leaves its file.
+- **Completed:** Export → *Finish survey* saves the exact PDF you just made plus the summary, KML, CSV and backup file. You can keep editing and finish again.
+
+With no signal, changes and finished files wait on the phone. Microsoft ends browser sign-ins after 24 hours, so expect a tap to sign in again. A file that another phone saved is never written over: the second phone continues in its own file.
+
+**Entra app registration** (once):
+
+1. New registration, `GPS Site Survey`, single tenant.
+2. Platform **Single-page application**, redirect URI `https://jermy-noienergygroup.github.io/GPS-Site-Survey/` (exact, with the final slash).
+3. API permissions, Microsoft Graph, **delegated**: `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile`. No client secret.
+4. Put the Application (client) ID in `js/config.js`.
 
 The app works with no signal once it has been opened online once. Map tiles you have already looked at are cached; new areas need signal, but pinning works without the map.
 
@@ -42,10 +58,11 @@ The app works with no signal once it has been opened online once. Map tiles you 
 | `js/vendor/pdf-lib.esm.min.js` | [pdf-lib](https://pdf-lib.js.org) 1.17.1 (MIT), bundled so PDFs work offline |
 | `js/logic.js` | Counts, summary text, CSV, KML, photo matching, EXIF reader (no browser code; tested) |
 | `js/backup.js` | Backup file, add-only restore, change history and undo (no browser code; tested) |
-| `js/history.js` | Stores the change history on the phone |
+| `js/history.js` | On-phone storage for recent changes and files waiting for OneDrive |
+| `js/onedrive.js`, `js/config.js` | OneDrive sign-in and saving; its settings |
 | `sw.js` | Offline caching. **Bump `VERSION` when you change app files.** |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
-| `tests/` | `node tests/test-logic.mjs` and `node tests/test-backup.mjs` for logic; `ui-backup-check.mjs`, `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
+| `tests/` | `node tests/test-logic.mjs` and `node tests/test-backup.mjs` for logic; `ui-backup-check.mjs`, `ui-onedrive-check.mjs` (simulated Microsoft servers), `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
 
 No build step: GitHub Pages serves the files as they are. Map: [Leaflet](https://leafletjs.com) from unpkg; satellite imagery from Esri World Imagery, street map from OpenStreetMap. Both tile sources have usage terms; light use like this is normally fine, but heavy commercial use of Esri imagery officially calls for an ArcGIS account.
 

@@ -204,3 +204,13 @@ details.review summary { font-weight: 600; padding: 6px 0; }
 .change { background: #fff; border: 1px solid var(--line); }
 .banner div, .change div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .banner b, .banner span, .change b, .change span { display: block; }
+
+/* OneDrive */
+.od-dot { flex: none; width: 40px; height: 40px; border: 0; background: none; padding: 0; }
+.od-dot i { display: block; width: 14px; height: 14px; border-radius: 50%; margin: auto; background: #a7aeb6; }
+.od-dot.ok i { background: var(--accent); }
+.od-dot.wait i { background: #5cb0ee; }
+.od-dot.offline i, .od-dot.auth i { background: #ffb300; }
+.od-dot.error i { background: #ff6b60; }
+.saved { color: var(--green); font-weight: 600; display: block; }
+.link { border: 0; background: none; padding: 4px; color: var(--blue); text-decoration: underline; }

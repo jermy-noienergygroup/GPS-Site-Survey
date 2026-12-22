@@ -6,7 +6,7 @@ const TILE_CACHE = 'gss-tiles';
 const MAX_TILES = 3000;
 
 const APP_FILES = [
-  './', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/backup.js', './js/history.js', './js/pdf.js', './js/vendor/pdf-lib.esm.min.js', './manifest.webmanifest',
+  './', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/backup.js', './js/history.js', './js/onedrive.js', './js/config.js', './js/pdf.js', './js/vendor/pdf-lib.esm.min.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './assets/noi-mark-on-dark.svg',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',

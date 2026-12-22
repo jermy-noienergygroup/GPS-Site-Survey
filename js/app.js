@@ -3,8 +3,9 @@ import {
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
   clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
 } from './logic.js';
-import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate } from './backup.js';
-import { addEntry, listEntries, pruneEntries } from './history.js';
+import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
+import { addEntry, listEntries } from './history.js';
+import * as od from './onedrive.js';
 
 const KEY = 'gss.projects.v1';
 const FULL_BACKUP_KEY = 'gss.lastFullBackup';
@@ -33,6 +34,7 @@ function save() {
   }
   const entry = diffProjects(JSON.parse(lastSaved), projects);
   lastSaved = json;
+  od.queueSave();
   if (entry) historyChain = historyChain.then(() => addEntry(entry)).catch((e) => console.warn('history', e));
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -151,7 +153,7 @@ function renderProjects() {
   list.innerHTML = sorted.length ? sorted.map((p) => {
     const fixtures = p.pins.reduce((a, x) => a + pinQty(x), 0);
     const heads = p.pins.reduce((a, x) => a + pinHeads(p, x), 0);
-    const warn = p.changesSinceBackup > 0 && p.pins.length
+    const warn = od.connected() ? cloudLine(p) : p.changesSinceBackup > 0 && p.pins.length
       ? `<span class="warn small">Not backed up: ${plural(p.changesSinceBackup, 'change')}</span>` : '';
     return `<button class="project" data-id="${p.id}"><b>${esc(p.name)}</b>
       <span class="muted small">${plural(fixturePins(p).length, 'pin')}, ${fixtures}pcs, ${plural(heads, 'head')} · started ${new Date(p.created).toLocaleDateString()}</span>${warn}</button>`;
@@ -208,7 +210,7 @@ function lastFullBackup() {
 function renderBackupCard() {
   const last = lastFullBackup();
   const need = needsBackup(projects);
-  $('#bk-banner').hidden = !need || (last && localDate(last) === localDate());
+  $('#bk-banner').hidden = od.connected() || !need || (last && localDate(last) === localDate());
   $('#bk-banner-text').textContent = last
     ? `Last full backup ${fmtTime(last)}. There are changes since then.`
     : 'No full backup yet. One tap saves every survey to a file.';
@@ -235,6 +237,91 @@ $('#bk-all').onclick = () => backupAll(false);
 $('#bk-banner-btn').onclick = () => backupAll(false);
 $('#bk-share').onclick = () => backupAll(true);
 
+// ---------------- OneDrive ----------------
+function cloudLine(p) {
+  const rec = od.recordOf(p.id);
+  const saved = od.isSaved(p) ? `<span class="saved small">✓ Saved to OneDrive ${fmtTime(rec.at)}</span>` : '<span class="warn small">Waiting to save to OneDrive</span>';
+  if (!rec.finishedU) return saved;
+  return saved + (rec.finishedU !== p.updated ? '<span class="warn small">Changed since it was finished</span>'
+    : rec.finishedAt ? '<span class="saved small">✓ Finished, all files saved</span>' : '<span class="warn small">Finished files waiting to save</span>');
+}
+const CLOUD = {
+  ok: 'Everything is saved to OneDrive. You can close the app.',
+  wait: 'Saving to OneDrive…',
+  offline: 'No connection. Your changes are on this phone and will save to OneDrive when you\'re back online.',
+  auth: 'Sign in again to finish saving. Your changes are on this phone meanwhile.',
+  error: 'OneDrive had a problem and will try again. Your changes are on this phone meanwhile.',
+};
+function renderCloud() {
+  if (!od.configured()) return;
+  const { status, error } = od.state();
+  const on = od.connected();
+  document.querySelectorAll('.od-dot').forEach((d) => { d.hidden = !on; d.className = `od-dot ${status}`; });
+  $('#od-card').hidden = false;
+  $('#od-text').textContent = on ? (CLOUD[status] || '') + (status === 'error' ? ` (${error})` : '') : 'Keep every survey saved to your work OneDrive, automatically.';
+  $('#od-main').textContent = !on ? 'Sign in with Microsoft' : status === 'auth' ? 'Sign in again' : 'Save now';
+  $('#od-main').hidden = on && status === 'ok';
+  $('#od-open').hidden = !on;
+  $('#od-account').hidden = !on;
+  $('#od-email').textContent = od.email();
+  if (!$('#view-projects').hidden) renderProjects();
+}
+$('#od-main').onclick = () => (!od.connected() || od.state().status === 'auth' ? od.signIn() : od.saveNow());
+document.querySelectorAll('.od-dot').forEach((d) => {
+  d.onclick = async () => {
+    const { status } = od.state();
+    if (status === 'auth') { if (await confirmBox(CLOUD.auth, 'Sign in')) od.signIn(); return; }
+    toast(CLOUD[status] || '', 4000);
+    if (status !== 'ok') od.saveNow();
+  };
+});
+$('#od-off').onclick = async () => {
+  if (await confirmBox('Stop saving to OneDrive? Nothing is deleted, on this phone or in OneDrive.', 'Stop')) { od.disconnect(); renderProjects(); }
+};
+$('#od-open').onclick = async () => {
+  openSheet('<div class="sheet-head"><h2>Open from OneDrive</h2><button class="btn" id="o-close">Close</button></div><div class="scroll pad" id="o-list"><p class="muted center">Loading…</p></div>');
+  $('#o-close').onclick = closeSheet;
+  let files;
+  try { files = await od.listSurveys(); } catch (e) { if ($('#o-list')) $('#o-list').innerHTML = `<p class="muted center">${esc(e.message)}</p>`; return; }
+  if (!$('#o-list')) return;
+  const here = new Set(projects.map((p) => od.recordOf(p.id).path));
+  $('#o-list').innerHTML = files.map((f, i) => `<button class="menu-item" data-f="${i}" ${here.has(`Current surveys/${f.name}`) ? 'disabled' : ''}>${esc(f.name.replace(/\.json$/, ''))}
+    <small>${here.has(`Current surveys/${f.name}`) ? 'Already on this phone' : `Saved ${fmtTime(Date.parse(f.modified))}`}</small></button>`).join('') || '<p class="muted center">No surveys saved yet.</p>';
+  $('#o-list').querySelectorAll('[data-f]').forEach((b) => {
+    b.onclick = async () => {
+      const f = files[+b.dataset.f];
+      b.disabled = true;
+      try {
+        const data = await od.readSurvey(f);
+        const p = (readBackup(data) || [])[0];
+        if (!p) throw new Error('That file is not a survey');
+        if (projects.some((x) => x.id === p.id)) {
+          if (!(await confirmBox(`"${p.name}" is already on this phone. Add any pins it's missing? Nothing on this phone is changed or removed.`, 'Add'))) { b.disabled = false; return; }
+        } else od.adopt(p, f, data.finished);
+        const got = mergeBackup(projects, [p]);
+        save();
+        closeSheet();
+        renderProjects();
+        toast(got.surveys ? 'Survey is back on this phone' : `${plural(got.pins, 'pin')} added`);
+      } catch (e) { b.disabled = false; toast(e.message, 4000); }
+    };
+  });
+};
+
+// Finish a survey: the exact PDF you exported, plus every other export, saved to OneDrive.
+async function finishSurvey() {
+  if (!readyPdf || readyPdf.stamp !== pdfStamp()) { toast('Create the map PDF first, so you can check it'); return; }
+  const files = [readyPdf.f, ...['txt', 'kml', 'csv', 'json'].map(fileFor)];
+  if (!(await confirmBox(`Finish "${cur.name}"? The PDF you just made and all the other exports are saved to OneDrive. You can still edit the survey later.`, 'Finish'))) return;
+  try { await od.finishSurvey(cur, surveyFileName(cur), files); } catch { toast('Could not keep the files on this phone. Free some space and try again.', 5000); return; }
+  save();
+  openExport();
+  toast('Saving the finished files…');
+  await od.saveNow();
+  if (cur && $('#x-finish')) openExport();
+}
+const surveyFileName = (p) => `${safeFileName(p.name)} ${p.id.slice(-6)}`;
+
 // ---------------- Recent changes ----------------
 let changesFrom = null; // survey to go back to, or null for the first screen
 async function openChanges(fromId = null) {
@@ -242,9 +329,9 @@ async function openChanges(fromId = null) {
   show('view-changes');
   const box = $('#ch-list');
   let list = [];
-  try { await historyChain; list = await listEntries(); } catch { box.innerHTML = '<p class="muted center">This browser can\'t keep a change history.</p>'; return; }
+  try { await historyChain; list = await listEntries(fromId); } catch { box.innerHTML = '<p class="muted center">This browser can\'t keep a change history.</p>'; return; }
   box.innerHTML = list.length ? list.map((e, i) => `<div class="change"><div><b>${esc(e.title)}</b><span class="muted small">${fmtTime(e.t)}</span></div>
-    <button class="btn" data-undo="${i}">Undo</button></div>`).join('') : '<p class="muted center">No edits or deletions in the last 2 months.</p>';
+    <button class="btn" data-undo="${i}">Undo</button></div>`).join('') : '<p class="muted center">No recent edits or deletions.</p>';
   box.querySelectorAll('[data-undo]').forEach((b) => {
     b.onclick = async () => {
       const e = list[+b.dataset.undo];
@@ -383,7 +470,7 @@ $('#setup-save').onclick = () => {
 $('#setup-delete').onclick = async () => {
   const p = setupDraft.editing;
   if (!p) return;
-  if (!(await confirmBox(`Delete "${p.name}" and all ${p.pins.length} pins? You can undo this for 2 months under Recent changes on the first screen, on this phone only.`, 'Delete', true))) return;
+  if (!(await confirmBox(`Delete "${p.name}" and all ${p.pins.length} pins? You can undo this for 30 days under Recent changes on the first screen${od.connected() ? ', and its OneDrive file stays' : ''}.`, 'Delete', true))) return;
   projects = projects.filter((x) => x.id !== p.id);
   save();
   renderProjects();
@@ -549,7 +636,8 @@ function openSurvey(id) {
 }
 $('#survey-back').onclick = () => {
   closeSheet();
-  if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Export and backup)`, 4000);
+  if (od.connected()) od.saveNow();
+  else if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Export and backup)`, 4000);
   renderProjects();
 };
 
@@ -987,6 +1075,9 @@ function openExport() {
           ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div>
           ${photoReviewHtml()}</div>
         ${pdfReadyHtml(shareOk)}</div>
+      ${od.connected() ? `<div class="list-block" id="x-finish"><b>Finish survey</b><div class="muted small">Saves this PDF and every export below to OneDrive, in Completed</div>
+        ${od.recordOf(cur.id).finishedU ? cloudLine(cur) : ''}
+        <div class="row"><button class="btn primary" id="x-finish-btn" style="flex:1">${od.recordOf(cur.id).finishedU ? 'Finish again' : 'Finish and save'}</button></div></div>` : ''}
       <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>
         ${navigator.share ? '<button class="btn" id="x-sharetext" style="flex:1">Share summary text</button>' : ''}</div>
       ${rows.map(([k, label, sub]) => `<div class="list-block"><b>${label}</b><div class="muted small">${sub}</div>
@@ -1003,6 +1094,7 @@ function openExport() {
     save();
     drawPins();
   };
+  if ($('#x-finish-btn')) $('#x-finish-btn').onclick = finishSurvey;
   $('#x-photos').onclick = () => $('#file-pdf-photos').click();
   $('#sheet').querySelectorAll('[data-pi]').forEach((sel) => {
     sel.onchange = () => {
@@ -1071,11 +1163,26 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------- Start ----------------
 load();
-pruneEntries().catch(() => {});
 if (!window.L) {
   document.body.insertAdjacentHTML('afterbegin', '<div style="background:#c62828;color:#fff;padding:8px;text-align:center;position:relative;z-index:5000">Map library did not load (no signal?). Pins still work; the map will show once online.</div>');
 }
 renderProjects();
+od.start({
+  projects: () => projects,
+  build: async (p) => {
+    await historyChain;
+    const rec = od.recordOf(p.id);
+    return { name: surveyFileName(p), text: JSON.stringify(buildCurrentState(p, await listEntries(p.id).catch(() => []), rec.finishedAt || null), null, 1) };
+  },
+  saved: (p, updated) => {
+    if (p.updated !== updated) return;
+    p.lastBackup = Date.now();
+    p.changesSinceBackup = 0;
+    save();
+    if (cur === p) $('#survey-menu').classList.remove('dot');
+  },
+  changed: renderCloud,
+}).then((err) => { if (err) toast(err, 6000); }).catch((e) => console.warn('onedrive', e));
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
