@@ -545,6 +545,8 @@ function initMap() {
 
   // Buttons inside pin popups.
   map.getContainer().addEventListener('click', (e) => {
+    const mv = e.target.closest('[data-move]');
+    if (mv) { map.closePopup(); startMove(mv.dataset.move); return; }
     const b = e.target.closest('[data-edit]');
     if (b) {
       map.closePopup();
@@ -623,7 +625,7 @@ function popupHtml(pin) {
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
     `${pin.photos && pin.photos.length ? `<br>📷 ${pin.photos.map((p) => esc(p.name)).join(', ')}` : pin.photoFlag ? '<br>📷 photo taken' : ''}` +
     `<br><span style="color:#666">${fmtTime(pin.t)} · ±${toFt(pin.acc)} ft</span>` +
-    `<br><button class="btn" style="margin-top:6px;min-height:36px;padding:4px 14px" data-edit="${pin.id}">Edit</button>`;
+    `<div class="popup-btns"><button class="btn" data-edit="${pin.id}">Edit</button><button class="btn" data-move="${pin.id}">Move</button></div>`;
 }
 
 function drawPins() {
@@ -933,6 +935,7 @@ function savePin(isNew, keepOpen = false) {
 let moving = null; // {id, marker}
 function startMove(id) {
   closeSheet();
+  if (moving) endMove(false); // only one pin moves at a time
   const pin = cur.pins.find((p) => p.id === id);
   if (!pin) return;
   if (!map) { toast('Map is not loaded, so pins cannot be moved right now'); return; }
@@ -1247,4 +1250,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // Expose for debugging/tests.
-window.__gss = { get projects() { return projects; }, get cur() { return cur; }, setFix(f) { fix = { ...f, t: Date.now() }; updateGpsUi(); } };
+window.__gss = { popupHtml, get projects() { return projects; }, get cur() { return cur; }, setFix(f) { fix = { ...f, t: Date.now() }; updateGpsUi(); } };

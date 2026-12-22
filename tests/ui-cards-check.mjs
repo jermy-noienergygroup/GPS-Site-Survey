@@ -41,6 +41,16 @@ await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 2, h: 1 }]);
 await page.click('#btn-pin'); await page.click('.style-btn >> text=Wall pack'); await page.click('#ps-picked [data-step$="|q|1"]');
 await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 2, h: undefined }]);
 
+// Move straight from a pin's popup (the stand-in map has no popups, so the popup is placed in the map by hand).
+const openPopup = () => page.evaluate(() => { document.querySelector('#fake-popup')?.remove(); const d = document.createElement('div'); d.id = 'fake-popup'; d.style.cssText = 'position:absolute;z-index:999;top:8px;left:8px;background:#fff;padding:12px;border-radius:12px;font-size:13px'; d.innerHTML = window.__gss.popupHtml(window.__gss.cur.pins[0]); document.querySelector('#map').append(d); });
+const pos = () => page.evaluate(() => { const p = window.__gss.cur.pins[0]; return [p.lat, p.lng, !!p.moved]; });
+const before = await pos();
+await openPopup(); await page.waitForTimeout(2300); await page.screenshot({ path: '/tmp/shots5/4-popup.png' });
+await page.click('[data-move]'); assert.ok(await page.isVisible('#move-bar')); assert.ok(!(await page.isVisible('#sheet')));
+await page.click('#move-cancel'); assert.deepEqual(await pos(), before);
+await page.click('[data-move]'); await page.click('#move-done'); assert.deepEqual(await pos(), [40.0801, -74.2101, true]);
+await page.click('[data-edit]'); assert.ok(await page.isVisible('#sheet')); await page.click('#ps-cancel');
+
 await page.click('#survey-menu'); await page.click('#m-list');
 const text = await page.textContent('pre.summary');
 assert.match(text, /- 3pcs, 38ft Round Pole 2 Head LED \(5 heads, 2 locations\)\n    - 2pcs, 1 head\n    - 1pcs, 3 heads/);

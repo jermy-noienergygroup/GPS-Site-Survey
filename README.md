@@ -17,7 +17,7 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
    - **+ New style** adds a style to this survey for all later pins.
    - **📷 Photo taken** sits beside More details, one tap on any pin.
    - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition and notes. Recent wattages and heights show as one-tap chips.
-5. Tap a pin on the map → **Edit** to change it, move it on the map, re-pin it where you stand, or delete it.
+5. Tap a pin on the map → **Move** to drag it to the right spot, or **Edit** to change it, re-pin it where you stand, or delete it.
 6. **☰ menu**:
    - **List and totals**: pcs-first counts by lot and overall, plus every pin.
    - **Export and backup**: a **map PDF** (satellite or street) with numbered pins, shaded lots, legend, scale and north arrow, then the summary, pin table and photo pages; the summary as text; KML (Google Earth / My Maps); CSV; and a backup file.
