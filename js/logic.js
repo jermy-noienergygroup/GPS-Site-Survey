@@ -3,10 +3,11 @@
 // Data format (schema 2)
 // Project: { schema, id, name, created, updated, styles[], lots[], curLot, pins[], nextN,
 //            lastBackup, changesSinceBackup }
-// Style:   { id, name, color, heads (per unit, >=1), lamp ('LED' | 'MH' | 'HPS' | other text | '') }
+// Style:   { id, name, color, heads (the usual number per unit, >=1), lamp ('LED' | 'MH' | 'HPS' | other text | '') }
 // Pin:     { id, n, kind ('fixture' | 'photo'), t, lat, lng, acc, lot, items: [{ s: styleId, q }], watt, height,
 //            cond, notes, photoFlag, photos: [{ name, t }], moved, odd: { q, lamp } | null }
 // A 'photo' pin (photo spot) marks where photos or notes were taken; it has no fixtures and is left out of counts.
+// An item can carry its own head count, `h` (per unit). Without it the style's usual count applies.
 // `odd` = heads on this pin whose lamp differs from the style's lamp (e.g. 1 MH head on an LED pole).
 
 export const SCHEMA = 2;
@@ -102,6 +103,65 @@ export function addStyle(project, name, meta = {}) {
   return style;
 }
 
+// ---------------- Cards ----------------
+
+// Details that move from a style's name to the small line on its card. Display only: the saved name never changes.
+const HEAD_WORDS = /\b(?:\d+\s*-?\s*(?:heads?|hd|lamps?|bulbs?)|single|double|twin|triple|quad)\b(?:\s*-?\s*heads?\b)?/gi;
+const LAMP_WORDS = /\bLED\b|\bMH\b|\bHPS\b|\bmetal\s*halide\b|\bhigh\s*pressure\s*sodium\b/gi;
+const HEIGHT = /\b(\d+(?:\.\d+)?)\s*-?\s*(?:ft\b|feet\b|foot\b|')/i;
+const WATTS = /\b(\d+)\s*-?\s*w(?:atts?)?\b/i;
+const NOTE_WORDS = [[/\bflood\s*(?:lights?)?\b/i, 'Flood'], [/\bspot\s*(?:lights?)?\b/i, 'Spot']]; // add more here
+
+const tidy = (s) => s.replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,\-/·.]+|[\s,\-/·.]+$/g, '');
+
+// { title, lamp, details[] }: "38ft Round Pole 2 Head LED" -> Round Pole / LED / 2 heads, 38ft
+export function styleCard(style) {
+  let t = style.name;
+  const take = (re, label) => {
+    const m = t.match(re);
+    if (!m) return [];
+    t = t.replace(re, ' ');
+    return [label(m)];
+  };
+  if (style.lamp) t = t.replace(LAMP_WORDS, ' '); // no lamp set: leave the word where it can be seen
+  t = t.replace(HEAD_WORDS, ' ');
+  const height = take(HEIGHT, (m) => `${m[1]}ft`);
+  const watts = take(WATTS, (m) => `${m[1]}W`);
+  const beforeNotes = tidy(t);
+  let notes = NOTE_WORDS.flatMap(([re, label]) => take(re, () => label));
+  let title = tidy(t);
+  if (!/[a-z]/i.test(title)) { title = beforeNotes; notes = []; } // the note is the only name it has
+  if (!/[a-z]/i.test(title)) return { title: style.name, lamp: style.lamp || '', details: [] };
+  return {
+    title: title[0].toUpperCase() + title.slice(1),
+    lamp: style.lamp || '',
+    details: [style.heads > 1 ? plural(style.heads, 'head') : '', ...height, ...watts, ...notes].filter(Boolean),
+  };
+}
+
+// Cards for every style in a survey, by style id. Two that would look the same keep their full names.
+export function styleCards(project) {
+  const cards = new Map(project.styles.map((s) => [s.id, styleCard(s)]));
+  const look = (c) => [c.title.toLowerCase(), c.lamp, ...c.details].join('|');
+  const seen = new Map();
+  for (const c of cards.values()) seen.set(look(c), (seen.get(look(c)) || 0) + 1);
+  for (const s of project.styles) {
+    const c = cards.get(s.id);
+    if (seen.get(look(c)) > 1) cards.set(s.id, { ...c, title: s.name });
+  }
+  return cards;
+}
+
+// Poles vary by how many heads they carry, so their - / + buttons count heads. Everything else counts pieces.
+export function countsHeads(style) {
+  return !!style && /\bpoles?\b/i.test(style.name);
+}
+
+// Heads per unit for one item on a pin.
+export function itemHeads(project, it) {
+  return it.h || (styleById(project, it.s) || { heads: 1 }).heads;
+}
+
 export function clampHeads(h) {
   const v = Math.round(Number(h));
   return Number.isFinite(v) ? Math.max(1, Math.min(v, 12)) : 1;
@@ -135,6 +195,7 @@ export function migrateProject(p) {
     if (!Array.isArray(pin.photos)) pin.photos = [];
     if (!Array.isArray(pin.items)) pin.items = [];
     for (const k of ['watt', 'height', 'cond', 'notes']) if (typeof pin[k] !== 'string') pin[k] = pin[k] ? String(pin[k]) : '';
+    for (const it of pin.items) if (it.h !== undefined) it.h = clampHeads(it.h);
     if (!p.lots.includes(pin.lot)) p.lots.push(pin.lot || 'Main lot');
   }
   if (!p.curLot || !p.lots.includes(p.curLot)) p.curLot = p.lots[0];
@@ -167,12 +228,18 @@ export function pinQty(pin) {
 }
 
 export function pinHeads(project, pin) {
-  return pin.items.reduce((a, it) => a + it.q * ((styleById(project, it.s) || { heads: 1 }).heads), 0);
+  return pin.items.reduce((a, it) => a + it.q * itemHeads(project, it), 0);
+}
+
+// True when this pin's head count differs from the style's usual one, so it has to be spelled out.
+function ownHeads(project, it) {
+  const st = styleById(project, it.s);
+  return !!it.h && !!st && it.h !== st.heads;
 }
 
 // "2pcs, Shoebox. 1pcs, Flood" for one pin.
 export function pinItemsText(project, pin) {
-  return pin.items.map((it) => `${it.q}pcs, ${styleName(project, it.s)}`).join('. ');
+  return pin.items.map((it) => `${it.q}pcs, ${styleName(project, it.s)}${ownHeads(project, it) ? ` (${plural(it.h, 'head')}${it.q > 1 ? ' each' : ''})` : ''}`).join('. ');
 }
 
 export function oddText(project, pin) {
@@ -185,19 +252,21 @@ export function oddText(project, pin) {
 // ---------------- Counting ----------------
 
 // Count per style for a set of pins. Rows follow the project's style order.
-// Row: { styleId, name, qty, pins, headsPer, heads, watts: [{ w, qty }] }
+// Row: { styleId, name, qty, pins, heads, watts: [{ w, qty }], byHeads: [{ h, qty }] }
+// byHeads is filled only when the same style was found with different head counts.
 export function tally(project, pins) {
   const rows = new Map();
   for (const pin of pins) {
     for (const it of pin.items) {
       if (!rows.has(it.s)) {
-        const st = styleById(project, it.s);
-        rows.set(it.s, { styleId: it.s, name: styleName(project, it.s), qty: 0, pins: 0, headsPer: st ? st.heads : 1, heads: 0, watts: new Map() });
+        rows.set(it.s, { styleId: it.s, name: styleName(project, it.s), qty: 0, pins: 0, heads: 0, watts: new Map(), byHeads: new Map() });
       }
       const r = rows.get(it.s);
       r.qty += it.q;
       r.pins += 1;
-      r.heads += it.q * r.headsPer;
+      const h = itemHeads(project, it);
+      r.heads += it.q * h;
+      r.byHeads.set(h, (r.byHeads.get(h) || 0) + it.q);
       const w = (pin.watt || '').trim();
       if (w) r.watts.set(w, (r.watts.get(w) || 0) + it.q);
     }
@@ -209,7 +278,8 @@ export function tally(project, pins) {
       const ib = order.indexOf(b.styleId);
       return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
     })
-    .map((r) => ({ ...r, watts: [...r.watts.entries()].map(([w, qty]) => ({ w, qty })) }));
+    .map((r) => ({ ...r, watts: [...r.watts.entries()].map(([w, qty]) => ({ w, qty })),
+      byHeads: r.byHeads.size > 1 ? [...r.byHeads.entries()].sort((a, b) => a[0] - b[0]).map(([h, qty]) => ({ h, qty })) : [] }));
 }
 
 // Heads per lamp type, with each pin's odd heads moved from the style's lamp to the odd lamp.
@@ -220,11 +290,11 @@ export function lampCounts(project, pins) {
   for (const pin of pins) {
     pin.items.forEach((it) => {
       const st = styleById(project, it.s);
-      add(st ? st.lamp : '', it.q * (st ? st.heads : 1));
+      add(st ? st.lamp : '', it.q * itemHeads(project, it));
     });
     if (pin.odd && pin.odd.q > 0 && pin.items.length) {
       const st = styleById(project, pin.items[0].s);
-      const baseHeads = pin.items[0].q * (st ? st.heads : 1);
+      const baseHeads = pin.items[0].q * itemHeads(project, pin.items[0]);
       const q = Math.min(pin.odd.q, baseHeads);
       add(st ? st.lamp : '', -q);
       add(pin.odd.lamp, q);
@@ -237,7 +307,7 @@ export function lampCounts(project, pins) {
 
 export function rowLabel(r) {
   const extra = [];
-  if (r.headsPer > 1) extra.push(plural(r.heads, 'head'));
+  if (r.heads !== r.qty) extra.push(plural(r.heads, 'head'));
   if (r.pins !== r.qty) extra.push(plural(r.pins, 'location'));
   return `${r.qty}pcs, ${r.name}${extra.length ? ` (${extra.join(', ')})` : ''}`;
 }
@@ -292,11 +362,12 @@ export function fmtDate(d) {
 // Rows as text: a single line when there are few simple styles, bullets otherwise.
 function rowsText(rows) {
   if (!rows.length) return ['(nothing pinned)'];
-  const simple = rows.length <= 3 && rows.every((r) => r.pins === r.qty && r.headsPer === 1 && r.watts.length === 0);
+  const simple = rows.length <= 3 && rows.every((r) => r.pins === r.qty && r.heads === r.qty && r.watts.length === 0);
   if (simple) return [rows.map((r) => `${r.qty}pcs, ${r.name}.`).join(' ')];
   const out = [];
   for (const r of rows) {
     out.push(`- ${rowLabel(r)}`);
+    for (const x of r.byHeads) out.push(`    - ${x.qty}pcs, ${plural(x.h, 'head')}`);
     const unknown = r.qty - r.watts.reduce((a, x) => a + x.qty, 0);
     if (r.watts.length) {
       for (const x of r.watts) out.push(`    - ${x.qty}pcs, ${x.w}`);
@@ -322,7 +393,7 @@ export function spotLine(pin) {
 export function pinDetailLine(project, pin) {
   const parts = [`#${pin.n}`, pinItemsText(project, pin) || '(no fixture)'];
   const h = pinHeads(project, pin);
-  if (h !== pinQty(pin)) parts.push(plural(h, 'head'));
+  if (h !== pinQty(pin) && !(pin.items.length === 1 && pin.items[0].q === 1 && ownHeads(project, pin.items[0]))) parts.push(plural(h, 'head'));
   if (pin.odd && pin.odd.q) parts.push(oddText(project, pin));
   if (pin.watt) parts.push(pin.watt);
   if (pin.height) parts.push(`height ${pin.height}`);
@@ -397,7 +468,7 @@ export function toCSV(project) {
   for (const p of project.pins) {
     const common = (it, first) => {
       const st = it ? styleById(project, it.s) : null;
-      const hp = st ? st.heads : 1;
+      const hp = it ? itemHeads(project, it) : 1;
       return [
         p.n, p.lot, it ? it.q : 0, it ? styleName(project, it.s) : '', it ? hp : '', it ? it.q * hp : 0, st ? st.lamp : '',
         first && p.odd ? p.odd.q : '', first && p.odd ? p.odd.lamp : '',

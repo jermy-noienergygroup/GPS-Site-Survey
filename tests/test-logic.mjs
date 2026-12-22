@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   newProject, addStyle, summaryText, toCSV, toKML, matchPhotos, readExif, tally, distanceM, buildReport,
   lampCounts, migrateProject, guessStyleMeta, spreadPoints, assignSlots, assignPhotos, rowLabel, SCHEMA,
+  styleCard, styleCards, countsHeads,
 } from '../js/logic.js';
 
 let passed = 0;
@@ -219,6 +220,42 @@ test('addStyle de-duplicates', () => {
   const before = p.styles.length;
   addStyle(p, 'wall PACK');
   assert.equal(p.styles.length, before);
+});
+
+test('style cards: title says what it is, details move below', () => {
+  const card = (name, meta = guessStyleMeta(name)) => { const c = styleCard({ name, ...meta }); return [c.title, c.lamp, ...c.details].join(' | '); };
+  assert.equal(card('38ft Round Pole 2 Head LED'), 'Round Pole | LED | 2 heads | 38ft');
+  assert.equal(card('Wall pack MH'), 'Wall pack | MH');
+  assert.equal(card('Knuckle flood LED'), 'Knuckle | LED | Flood');
+  assert.equal(card('Flood'), 'Flood | ');
+  assert.equal(card('LED flood light 150W'), 'Flood light | LED | 150W');
+  assert.equal(card('2 Head MH Flood'), 'Flood | MH | 2 heads');
+  assert.equal(card('LED'), 'LED | LED');
+  assert.equal(card('Double shoebox - LED'), 'Shoebox | LED | 2 heads');
+  assert.equal(card("25' square pole, metal halide"), 'Square pole | MH | 25ft');
+  assert.equal(card('Pole LED', { heads: 1, lamp: '' }), 'Pole LED | ');
+  assert.equal(card('Spotted canopy'), 'Spotted canopy | ');
+});
+test('cards that would look the same keep their full names', () => {
+  const q = newProject('X', ['Round pole', 'Round pole 1 head', 'Wall pack']);
+  assert.deepEqual([...styleCards(q).values()].map((c) => c.title), ['Round pole', 'Round pole 1 head', 'Wall pack']);
+});
+test('heads set on a pin override the usual count everywhere', () => {
+  const q = newProject('H', ['Round Pole 2 Head LED', 'Wall pack']);
+  const [pole, wall] = q.styles;
+  assert.ok(countsHeads(pole)); assert.ok(!countsHeads(wall));
+  const add = (n, items) => q.pins.push({ id: 'h' + n, n, kind: 'fixture', t: 1, lat: 40, lng: -74, acc: 3, lot: 'Main lot', items, watt: '', height: '', cond: '', notes: '', photos: [], odd: null });
+  add(1, [{ s: pole.id, q: 1, h: 2 }]); add(2, [{ s: pole.id, q: 1, h: 3 }]); add(3, [{ s: pole.id, q: 1 }]); add(4, [{ s: wall.id, q: 2 }]);
+  const r = buildReport(q);
+  assert.equal(r.units, 5); assert.equal(r.heads, 9);
+  assert.deepEqual(r.rows[0].byHeads, [{ h: 2, qty: 2 }, { h: 3, qty: 1 }]);
+  assert.deepEqual(r.rows[1].byHeads, []);
+  assert.deepEqual(r.lamps, [{ lamp: 'LED', qty: 7 }]);
+  const text = summaryText(q);
+  assert.match(text, /- 3pcs, Round Pole 2 Head LED \(7 heads\)\n    - 2pcs, 2 heads\n    - 1pcs, 3 heads/);
+  assert.match(text, /- #2 \| 1pcs, Round Pole 2 Head LED \(3 heads\)\n/);
+  const rows = toCSV(q).split('\r\n').map((l) => l.split(','));
+  assert.equal(rows.slice(1).reduce((a, l) => a + Number(l[5]), 0), 9);
 });
 
 console.log(`\n${passed} tests passed`);

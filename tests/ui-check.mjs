@@ -40,7 +40,7 @@ await page.screenshot({ path: '/tmp/shots/3-survey.png' });
 // Pin 1: 2 shoebox heads + wattage
 await page.click('#btn-pin');
 await page.click('.style-btn >> text=Shoebox head');
-await page.click('.style-btn >> text=Shoebox head');
+await page.click('[data-step$="|q|1"]');
 await page.click('#ps-more summary');
 await page.fill('#ps-watt', '400W MH');
 await page.screenshot({ path: '/tmp/shots/4-pin-sheet.png' });
@@ -77,7 +77,7 @@ await page.click('#l-close');
 await page.click('#survey-menu');
 await page.click('#m-list');
 await page.click('.pin-row >> text=#1');
-await page.click('[data-p]');
+await page.click('[data-step$="|q|1"]');
 await page.click('#ps-save');
 
 // Photo spot pin

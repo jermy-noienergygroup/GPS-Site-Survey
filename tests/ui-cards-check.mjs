@@ -1,0 +1,48 @@
+// Style cards and the pin sheet's counters.
+// Run: python3 -m http.server 8765 & node tests/ui-cards-check.mjs
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import { readFileSync, mkdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const FAKE_L = readFileSync(new URL('./fake-leaflet.js', import.meta.url), 'utf8');
+mkdirSync('/tmp/shots5', { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome' });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block',
+  geolocation: { latitude: 40.08, longitude: -74.21, accuracy: 4 }, permissions: ['geolocation'] });
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await page.route(/^https:/, (r) => r.fulfill(r.request().url().endsWith('.js') ? { contentType: 'text/javascript', body: FAKE_L } : { contentType: 'text/css', body: '' }));
+await page.goto('http://localhost:8765/');
+await page.click('#btn-new-project');
+await page.fill('#setup-name', 'Test site');
+await page.fill('#setup-style-input', '38ft Round Pole 2 Head LED, 25ft Square Pole MH, Wall pack LED, Knuckle flood LED, Shoebox 400W MH');
+await page.click('#setup-save');
+await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
+const last = () => page.evaluate(() => { const c = window.__gss.cur; const p = c.pins[c.pins.length - 1]; return p.items.map((i) => ({ q: i.q, h: i.h })); });
+const pole = '.style-btn >> text=Round Pole';
+
+await page.click('#btn-pin');
+await page.click(pole); assert.equal(await page.textContent('.picked .qty'), '2 heads');
+await page.click(pole); assert.equal(await page.locator('.picked-row').count(), 0); // second tap unselects
+assert.ok(await page.isDisabled('#ps-save'));
+await page.click(pole); await page.click('#ps-picked [data-step$="|h|1"]');
+await page.screenshot({ path: '/tmp/shots5/1-pole.png' });
+await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 1, h: 3 }]);
+
+await page.click('#btn-pin'); await page.click(pole);
+await page.click('#ps-picked [data-step$="|h|-1"]'); assert.ok(await page.isDisabled('#ps-picked [data-step$="|h|-1"]')); // never below 1
+await page.click('#ps-more summary'); await page.click('#ps-other [data-step$="|q|1"]');
+await page.screenshot({ path: '/tmp/shots5/2-more.png' });
+await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 2, h: 1 }]);
+
+await page.click('#btn-pin'); await page.click('.style-btn >> text=Wall pack'); await page.click('#ps-picked [data-step$="|q|1"]');
+await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 2, h: undefined }]);
+
+await page.click('#survey-menu'); await page.click('#m-list');
+const text = await page.textContent('pre.summary');
+assert.match(text, /- 3pcs, 38ft Round Pole 2 Head LED \(5 heads, 2 locations\)\n    - 2pcs, 1 head\n    - 1pcs, 3 heads/);
+await page.screenshot({ path: '/tmp/shots5/3-list.png' });
+console.log(text);
+console.log('Errors:', errors.length ? errors : 'none'); assert.equal(errors.length, 0);
+await browser.close();

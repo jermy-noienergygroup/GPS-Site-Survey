@@ -2,6 +2,7 @@ import {
   newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
   clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
+  styleCards, countsHeads, itemHeads,
 } from './logic.js';
 import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
 import { addEntry, listEntries } from './history.js';
@@ -84,7 +85,7 @@ function styleDialog() {
     let touched = false;
     d.innerHTML = `<div class="box"><h3>New fixture or pole style</h3>
       <input type="text" id="dlg-in" placeholder="e.g. 38ft pole 2 Head LED" autocomplete="off">
-      <div class="sr-ctrl" style="margin-bottom:12px"><span class="muted small">Heads</span>
+      <div class="sr-ctrl" style="margin-bottom:12px"><span class="muted small">Usual heads</span>
         <button class="step sm" id="dlg-hm">−</button><b class="hv" id="dlg-h">1</b><button class="step sm" id="dlg-hp">+</button>
         <span class="seg tight" id="dlg-lamp">${LAMPS.map((l) => `<button data-l="${l}">${l}</button>`).join('')}</span></div>
       <div class="btns"><button class="btn" id="dlg-no">Cancel</button><button class="btn primary" id="dlg-ok">Add</button></div></div>`;
@@ -393,7 +394,7 @@ function renderSetupChips() {
       <div class="sr-top"><span class="dot" style="background:${s.color || '#9aa5ae'}"></span>
         <button class="sr-name" data-rn="${i}">${esc(s.name)}</button>
         ${used.has(s.id) ? '' : `<button class="x" data-si="${i}" aria-label="Remove">×</button>`}</div>
-      <div class="sr-ctrl"><span class="muted small">Heads</span>
+      <div class="sr-ctrl"><span class="muted small">Usual heads</span>
         <button class="step sm" data-hm="${i}">−</button><b class="hv">${s.heads}</b><button class="step sm" data-hp="${i}">+</button>
         <span class="seg tight">${LAMPS.map((l) => `<button data-lamp="${i}|${l}" class="${s.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span>
       </div>
@@ -724,6 +725,7 @@ function openPinSheet(pin) {
       <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || draft.photoFlag || (draft.odd && draft.odd.q) ? 'open' : ''}>
         <summary>More details</summary>
         <div class="inner">
+          <div class="fixture-only" id="ps-other"></div>
           <label class="field fixture-only">Wattage / lamp
             <input type="text" id="ps-watt" value="${esc(draft.watt)}" placeholder="e.g. 400W MH" autocomplete="off">
             <div class="seg" id="ps-watt-recent"></div>
@@ -818,15 +820,25 @@ function renderRecent(field, inputSel, boxSel) {
   });
 }
 
+function cardSub(c) {
+  return [c.lamp ? `<b>${esc(c.lamp)}</b>` : '', ...c.details.map(esc)].filter(Boolean).join(' · ');
+}
+
+const stepper = (it, unit, min) => {
+  const n = unit === 'h' ? itemHeads(cur, it) : it.q;
+  return `<button class="step" data-step="${it.s}|${unit}|-1" aria-label="Fewer" ${n <= min ? 'disabled' : ''}>−</button><span class="qty">${unit === 'h' ? plural(n, 'head') : `${n}pcs`}</span><button class="step" data-step="${it.s}|${unit}|1" aria-label="More">+</button>`;
+};
+
 function renderStylePicker() {
-  const counts = new Map(draft.items.map((it) => [it.s, it.q]));
+  const picked = new Set(draft.items.map((it) => it.s));
+  const cards = styleCards(cur);
   const spot = draft.kind === 'photo';
   $('#ps-grid').innerHTML = `<button class="style-btn spot ${spot ? 'sel' : ''}" style="--c:#0071bc" id="ps-spot">📷 Photo spot<small>Notes and photos only, not counted</small></button>` + cur.styles.map((s) => {
-    const q = counts.get(s.id);
-    const meta = [s.heads > 1 ? `${s.heads} heads` : '', s.lamp].filter(Boolean).join(' · ');
-    return `<button class="style-btn ${q ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}">${esc(s.name)}${meta ? `<small>${esc(meta)}</small>` : ''}${q ? `<span class="badge">${q}</span>` : ''}</button>`;
+    const c = cards.get(s.id);
+    const sub = cardSub(c);
+    return `<button class="style-btn ${picked.has(s.id) ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}" aria-pressed="${picked.has(s.id)}">${esc(c.title)}${sub ? `<small>${sub}</small>` : ''}${picked.has(s.id) ? '<span class="badge">✓</span>' : ''}</button>`;
   }).join('') + '<button class="style-btn add" id="ps-newstyle">+ New style</button>';
-  $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { draft.kind = 'fixture'; bump(b.dataset.s, 1); }; });
+  $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { draft.kind = 'fixture'; toggleStyle(b.dataset.s); }; });
   $('#ps-spot').onclick = () => {
     draft.kind = draft.kind === 'photo' ? 'fixture' : 'photo';
     if (draft.kind === 'photo') { draft.items = []; draft.odd = null; draft.cond = ''; const more = $('#ps-more'); if (more) more.open = true; }
@@ -838,23 +850,47 @@ function renderStylePicker() {
     if (!def) return;
     const s = addStyle(cur, def.name, def);
     touch();
-    bump(s.id, 1);
+    draft.kind = 'fixture';
+    if (!draft.items.some((it) => it.s === s.id)) toggleStyle(s.id); else renderStylePicker();
   };
-  $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => `
-    <div class="picked-row"><span class="name">${esc(styleName(cur, it.s))}</span>
-      <button class="step" data-m="${it.s}">−</button><span class="qty">${it.q}pcs</span><button class="step" data-p="${it.s}">+</button></div>`).join('')
+  const card = (it) => cards.get(it.s) || { title: styleName(cur, it.s), lamp: '', details: [] };
+  const isPole = (it) => countsHeads(styleById(cur, it.s));
+  // Main row: heads for a pole, pieces for anything else. The other number shows beside the name when it isn't 1.
+  $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => {
+    const other = isPole(it) ? (it.q > 1 ? `${it.q}pcs` : '') : (itemHeads(cur, it) > 1 ? `${plural(itemHeads(cur, it), 'head')} each` : '');
+    const sub = [card(it).lamp, other].filter(Boolean).join(' · ');
+    return `<div class="picked-row"><span class="name">${esc(card(it).title)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${isPole(it) ? stepper(it, 'h', 1) : stepper(it, 'q', 1)}</div>`;
+  }).join('')
     : spot ? '<p class="muted small center">Photo spot: add a note under More details if you like. Photos get linked when you export.</p>'
-      : '<p class="muted small center">Tap a style. Tap again for each extra head at this spot.</p>';
-  const fixtureOnly = document.querySelectorAll('.fixture-only');
-  fixtureOnly.forEach((el) => { el.hidden = spot; });
-  $('#ps-picked').querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => bump(b.dataset.m, -1); });
-  $('#ps-picked').querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => bump(b.dataset.p, 1); });
+      : '<p class="muted small center">Tap a style to select it. Tap it again to unselect.</p>';
+  // The rarely needed other number, under More details.
+  $('#ps-other').innerHTML = draft.items.map((it) => `<div class="picked-row"><span class="name">${esc(card(it).title)}<small>${isPole(it) ? 'How many at this spot' : 'Heads on each one'}</small></span>${isPole(it) ? stepper(it, 'q', 1) : stepper(it, 'h', 1)}</div>`).join('');
+  document.querySelectorAll('.fixture-only').forEach((el) => { el.hidden = spot; });
+  $('#sheet').querySelectorAll('[data-step]').forEach((b) => {
+    b.onclick = () => { const [id, unit, d] = b.dataset.step.split('|'); step(id, unit, +d); };
+  });
 }
 
-function bump(styleId, d) {
+function toggleStyle(styleId) {
+  const i = draft.items.findIndex((x) => x.s === styleId);
+  if (i >= 0) draft.items.splice(i, 1);
+  else {
+    const st = styleById(cur, styleId);
+    // A pole keeps the head count seen on site, even if the style's usual count is changed later.
+    draft.items.push({ s: styleId, q: 1, ...(countsHeads(st) ? { h: st.heads } : {}) });
+  }
+  itemsChanged();
+}
+
+function step(styleId, unit, d) {
   const it = draft.items.find((x) => x.s === styleId);
-  if (it) it.q += d; else if (d > 0) draft.items.push({ s: styleId, q: d });
-  draft.items = draft.items.filter((x) => x.q > 0);
+  if (!it) return;
+  if (unit === 'h') it.h = clampHeads(itemHeads(cur, it) + d);
+  else it.q = Math.max(1, it.q + d);
+  itemsChanged();
+}
+
+function itemsChanged() {
   if (draft.odd) {
     const max = pinHeads(cur, draft);
     if (!max) draft.odd = null; else draft.odd.q = Math.min(draft.odd.q, max);

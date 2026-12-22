@@ -46,7 +46,7 @@ await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 
 // Pin with the MH pole and 1 LED head swapped in.
 await page.click('#btn-pin');
-await page.click('.style-btn >> text=3 Head MH pole');
+await page.click('.style-btn:has-text("MH")');
 await page.click('#ps-more summary');
 await page.click('#ps-odd-p');
 await page.screenshot({ path: '/tmp/shots2/2-pin-mixed.png' });

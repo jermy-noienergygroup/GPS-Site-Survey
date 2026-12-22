@@ -7,10 +7,12 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 ## Using it
 
 1. Open the link on your phone and add it to the home screen (Chrome: ⋮ → Add to Home screen / Install app). Allow location when asked.
-2. **New survey**: name it, add the fixture and pole styles for this site (comma separated works), and optionally lots or zones. Each style has **heads per unit** and an optional **lamp type** (LED, MH, HPS; leave it blank when it doesn't matter). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
+2. **New survey**: name it, add the fixture and pole styles for this site (comma separated works), and optionally lots or zones. Each style has its **usual heads** and an optional **lamp type** (LED, MH, HPS; leave it blank when it doesn't matter). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
 3. **Survey screen**: the map is on top with your live position. The badge shows GPS accuracy (green ≤16ft, yellow ≤40ft, red worse). The chip next to it is the current lot; tap it to switch lots or add one.
 4. **PIN HERE** saves your position at the moment you tap, then opens the pin sheet:
-   - Tap a style once per fixture at that spot (tap Shoebox twice = 2pcs). Use − / + to fix counts.
+   - Tap a style to select it; tap it again to unselect.
+   - − / + counts **heads** when the style name has the word "pole", and **pieces** for everything else. The other number is under More details, for the rare spot that needs it.
+   - Cards show what the fixture is, with the details underneath: lamp type, usual heads (2 or more), height, wattage, then flood or spot. Only the card is shortened; lists and exports keep the full name. The words are listed at `styleCard` in `js/logic.js`.
    - **📷 Photo spot** marks a place for notes and photos only (a lot overview, a sign). It shows as a blue camera tile, is left out of pin counts and totals, and gets its own "Photo spots" section.
    - **+ New style** adds a style to this survey for all later pins.
    - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition, a "took a photo" check and notes. Recent wattages and heights show as one-tap chips.
@@ -62,7 +64,7 @@ The app works with no signal once it has been opened online once. Map tiles you 
 | `js/onedrive.js`, `js/config.js` | OneDrive sign-in and saving; its settings |
 | `sw.js` | Offline caching. **Bump `VERSION` when you change app files.** |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
-| `tests/` | `node tests/test-logic.mjs` and `node tests/test-backup.mjs` for logic; `ui-backup-check.mjs`, `ui-onedrive-check.mjs` (simulated Microsoft servers), `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
+| `tests/` | `node tests/test-logic.mjs` and `node tests/test-backup.mjs` for logic; `ui-backup-check.mjs`, `ui-cards-check.mjs`, `ui-onedrive-check.mjs` (simulated Microsoft servers), `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
 
 No build step: GitHub Pages serves the files as they are. Map: [Leaflet](https://leafletjs.com) from unpkg; satellite imagery from Esri World Imagery, street map from OpenStreetMap. Both tile sources have usage terms; light use like this is normally fine, but heavy commercial use of Esri imagery officially calls for an ArcGIS account.
 
