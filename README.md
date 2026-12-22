@@ -23,7 +23,11 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 
 ## Where the data lives
 
-Surveys are saved in the phone's browser storage only. The ☰ button shows an amber dot and the survey list shows "Not backed up" when there are changes since the last backup; the first screen also says whether the phone keeps the storage permanently. Nothing is sent to GitHub or any server. Clearing the browser's site data deletes them, so **export a backup** after each survey (Export → Backup). Restore it from the first screen on any phone.
+Surveys are saved in the phone's browser storage only. The ☰ button shows an amber dot and the survey list shows "Not backed up" when there are changes since the last backup, and a daily banner offers a one-tap backup; the first screen also says whether the phone keeps the storage permanently. Nothing is sent to GitHub or any server. Clearing the browser's site data deletes them, so **back up** after each survey:
+
+- **Back up all** (first screen) saves every survey to one file. Export → Backup still saves a single survey.
+- **Restore from file** takes either kind, on any phone. It only adds surveys and pins that are missing; nothing on the phone is changed or removed. Pins deleted since the backup come back.
+- **Recent changes** lists edits and deletions from the last 2 months with an Undo for each. It is kept on that phone only (IndexedDB `gss-history`) and is not part of the backup file.
 
 The app works with no signal once it has been opened online once. Map tiles you have already looked at are cached; new areas need signal, but pinning works without the map.
 
@@ -37,9 +41,11 @@ The app works with no signal once it has been opened online once. Map tiles you 
 | `js/pdf.js` | Map PDF: stitches map tiles onto a canvas, draws pins/lots/legend, adds summary pages |
 | `js/vendor/pdf-lib.esm.min.js` | [pdf-lib](https://pdf-lib.js.org) 1.17.1 (MIT), bundled so PDFs work offline |
 | `js/logic.js` | Counts, summary text, CSV, KML, photo matching, EXIF reader (no browser code; tested) |
+| `js/backup.js` | Backup file, add-only restore, change history and undo (no browser code; tested) |
+| `js/history.js` | Stores the change history on the phone |
 | `sw.js` | Offline caching. **Bump `VERSION` when you change app files.** |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
-| `tests/` | `node tests/test-logic.mjs` for logic; `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
+| `tests/` | `node tests/test-logic.mjs` and `node tests/test-backup.mjs` for logic; `ui-backup-check.mjs`, `ui-check.mjs`, `ui-v2-check.mjs` and `pdf-check.mjs` are Playwright smoke tests. Never commit real survey backups here: the repo is public. |
 
 No build step: GitHub Pages serves the files as they are. Map: [Leaflet](https://leafletjs.com) from unpkg; satellite imagery from Esri World Imagery, street map from OpenStreetMap. Both tile sources have usage terms; light use like this is normally fine, but heavy commercial use of Esri imagery officially calls for an ArcGIS account.
 

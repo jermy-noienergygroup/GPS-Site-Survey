@@ -197,3 +197,10 @@ details.review summary { font-weight: 600; padding: 6px 0; }
 
 .pdf-ready { margin: 10px 0 2px; font-weight: 600; color: #1a6b2c; }
 .btn.ghost.small { min-height: 36px; margin-top: 6px; font-size: 14px; }
+
+/* Backup controls */
+.banner, .change { display: flex; align-items: center; gap: 10px; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.banner { background: #fff8eb; border: 1px solid #f0d199; }
+.change { background: #fff; border: 1px solid var(--line); }
+.banner div, .change div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.banner b, .banner span, .change b, .change span { display: block; }

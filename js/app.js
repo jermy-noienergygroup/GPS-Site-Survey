@@ -3,8 +3,11 @@ import {
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
   clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
 } from './logic.js';
+import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate } from './backup.js';
+import { addEntry, listEntries, pruneEntries } from './history.js';
 
 const KEY = 'gss.projects.v1';
+const FULL_BACKUP_KEY = 'gss.lastFullBackup';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -16,13 +19,21 @@ function load() {
   try { projects = JSON.parse(localStorage.getItem(KEY)) || []; } catch { projects = []; }
   if (!Array.isArray(projects)) projects = [];
   projects = projects.filter((p) => p && p.id).map(migrateProject);
+  lastSaved = JSON.stringify(projects);
 }
+let lastSaved = '[]'; // surveys as last saved, compared on each save to record what was edited or deleted
+let historyChain = Promise.resolve();
 function save() {
+  const json = JSON.stringify(projects);
   try {
-    localStorage.setItem(KEY, JSON.stringify(projects));
+    localStorage.setItem(KEY, json);
   } catch (e) {
     toast('Could not save! Phone storage may be full. Export a backup now.', 6000);
+    return;
   }
+  const entry = diffProjects(JSON.parse(lastSaved), projects);
+  lastSaved = json;
+  if (entry) historyChain = historyChain.then(() => addEntry(entry)).catch((e) => console.warn('history', e));
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -148,6 +159,7 @@ function renderProjects() {
   list.querySelectorAll('.project').forEach((b) => { b.onclick = () => openSurvey(b.dataset.id); });
   show('view-projects');
   renderStorageStatus();
+  renderBackupCard();
 }
 
 async function renderStorageStatus() {
@@ -175,26 +187,77 @@ $('#file-restore').onchange = async (e) => {
   if (!f) return;
   try {
     const data = JSON.parse(await f.text());
-    const incoming = Array.isArray(data) ? data : [data];
-    let n = 0;
-    for (const raw of incoming) {
-      if (!raw || !raw.id || !Array.isArray(raw.pins) || !Array.isArray(raw.styles)) continue;
-      const p = migrateProject(raw);
-      p.changesSinceBackup = 0;
-      const i = projects.findIndex((x) => x.id === p.id);
-      if (i >= 0) {
-        if (!(await confirmBox(`"${p.name}" already exists on this phone. Replace it with the backup?`, 'Replace'))) continue;
-        projects[i] = p;
-      } else projects.push(p);
-      n++;
-    }
+    const incoming = readBackup(data);
+    if (!incoming) throw new Error('not a backup');
+    if (!(await confirmBox(`Restore ${plural(incoming.length, 'survey')} from this backup? Surveys and pins missing on this phone are added, including any you deleted since. Nothing on this phone is changed or removed.`, 'Restore'))) return;
+    const got = mergeBackup(projects, incoming);
     save();
     renderProjects();
-    toast(n ? `Restored ${n} survey${n > 1 ? 's' : ''}` : 'Nothing restored');
+    toast(got.surveys || got.pins
+      ? `Restored: ${plural(got.surveys, 'survey')} added, ${plural(got.pins, 'pin')} added to existing surveys`
+      : 'Everything in that backup is already on this phone', 4000);
   } catch {
     toast('That file is not a survey backup');
   }
 };
+
+// ---------------- Back up all surveys ----------------
+function lastFullBackup() {
+  try { return Number(localStorage.getItem(FULL_BACKUP_KEY)) || 0; } catch { return 0; }
+}
+function renderBackupCard() {
+  const last = lastFullBackup();
+  const need = needsBackup(projects);
+  $('#bk-banner').hidden = !need || (last && localDate(last) === localDate());
+  $('#bk-banner-text').textContent = last
+    ? `Last full backup ${fmtTime(last)}. There are changes since then.`
+    : 'No full backup yet. One tap saves every survey to a file.';
+  $('#bk-last').textContent = last ? `Last full backup: ${fmtTime(last)}${need ? '. There are changes that aren\'t backed up.' : ''}` : 'No full backup yet.';
+  $('#bk-all').disabled = !projects.length;
+  $('#bk-share').disabled = !projects.length;
+  $('#bk-share').hidden = !canShareFiles();
+}
+async function backupAll(viaShare) {
+  const f = { name: `GPS surveys backup ${localDate()}.json`, type: 'application/json', text: JSON.stringify(buildBackup(projects)) };
+  if (viaShare) {
+    const r = await share(f);
+    if (r === 'failed') toast('Sharing did not open. Try Back up all instead.', 4000);
+    if (r !== 'shared') return;
+  } else download(f);
+  const t = Date.now();
+  projects.forEach((p) => { p.lastBackup = t; p.changesSinceBackup = 0; });
+  save();
+  try { localStorage.setItem(FULL_BACKUP_KEY, String(t)); } catch { /* the reminder just shows again */ }
+  renderProjects();
+  toast(`Backed up ${plural(projects.length, 'survey')}`);
+}
+$('#bk-all').onclick = () => backupAll(false);
+$('#bk-banner-btn').onclick = () => backupAll(false);
+$('#bk-share').onclick = () => backupAll(true);
+
+// ---------------- Recent changes ----------------
+let changesFrom = null; // survey to go back to, or null for the first screen
+async function openChanges(fromId = null) {
+  changesFrom = fromId;
+  show('view-changes');
+  const box = $('#ch-list');
+  let list = [];
+  try { await historyChain; list = await listEntries(); } catch { box.innerHTML = '<p class="muted center">This browser can\'t keep a change history.</p>'; return; }
+  box.innerHTML = list.length ? list.map((e, i) => `<div class="change"><div><b>${esc(e.title)}</b><span class="muted small">${fmtTime(e.t)}</span></div>
+    <button class="btn" data-undo="${i}">Undo</button></div>`).join('') : '<p class="muted center">No edits or deletions in the last 2 months.</p>';
+  box.querySelectorAll('[data-undo]').forEach((b) => {
+    b.onclick = async () => {
+      const e = list[+b.dataset.undo];
+      if (!(await confirmBox(`Undo "${e.title}"? It goes back to how it was before that change. Later changes to the same items are replaced.`, 'Undo'))) return;
+      const r = undoEntry(projects, e);
+      if (r.done) save();
+      toast(r.missing ? 'That survey was deleted. Undo the survey deletion first.' : r.done ? 'Done. It\'s back the way it was.' : 'That survey is already on this phone.', 3500);
+      openChanges(changesFrom);
+    };
+  });
+}
+$('#bk-changes').onclick = () => openChanges();
+$('#ch-back').onclick = () => (changesFrom ? openSurvey(changesFrom) : renderProjects());
 
 // ---------------- Setup screen ----------------
 let setupDraft = null;
@@ -320,7 +383,7 @@ $('#setup-save').onclick = () => {
 $('#setup-delete').onclick = async () => {
   const p = setupDraft.editing;
   if (!p) return;
-  if (!(await confirmBox(`Delete "${p.name}" and all ${p.pins.length} pins? Export a backup first if you might need it.`, 'Delete', true))) return;
+  if (!(await confirmBox(`Delete "${p.name}" and all ${p.pins.length} pins? You can undo this for 2 months under Recent changes on the first screen, on this phone only.`, 'Delete', true))) return;
   projects = projects.filter((x) => x.id !== p.id);
   save();
   renderProjects();
@@ -757,11 +820,13 @@ $('#survey-menu').onclick = () => {
       <button class="menu-item" id="m-list">List and totals<small>Counts by lot, every pin, tap to edit</small></button>
       <button class="menu-item" id="m-export">Export and backup<small>Map PDF with photos, summary text, KML, CSV, backup file</small>
         ${cur.changesSinceBackup > 0 && cur.pins.length ? `<small class="warn">${plural(cur.changesSinceBackup, 'change')} since the last backup</small>` : ''}</button>
+      <button class="menu-item" id="m-changes">Recent changes<small>Undo an edit or deletion</small></button>
       <button class="menu-item" id="m-setup">Edit survey<small>Name, styles, lots, delete</small></button>
     </div>`);
   $('#m-close').onclick = closeSheet;
   $('#m-list').onclick = openList;
   $('#m-export').onclick = openExport;
+  $('#m-changes').onclick = () => { closeSheet(); openChanges(cur.id); };
   $('#m-setup').onclick = () => { closeSheet(); openSetup(cur); };
 };
 
@@ -809,16 +874,16 @@ function download(f) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// Returns 'shared', 'cancelled' (share sheet closed) or 'failed' (it never opened).
 async function share(f) {
   // Some apps reject unusual types; plain text is the safest for sharing.
   const file = new File([f.bytes || f.text], f.name, { type: f.type === 'application/vnd.google-earth.kml+xml' ? 'application/octet-stream' : f.type });
   try {
     // Files only: on iPhone, adding a title or text makes WhatsApp and others post the blob: address as a caption.
     await navigator.share({ files: [file] });
-    return true;
+    return 'shared';
   } catch (e) {
-    if (e && e.name === 'AbortError') return true;
-    return false;
+    return e && e.name === 'AbortError' ? 'cancelled' : 'failed';
   }
 }
 
@@ -953,7 +1018,9 @@ function openExport() {
   $('#sheet').querySelectorAll('[data-sh]').forEach((b) => {
     b.onclick = async () => {
       const f = fileFor(b.dataset.sh);
-      if (await share(f)) markBackup(b.dataset.sh); else toast('Sharing did not open. Try again, or use Download.', 4000);
+      const r = await share(f);
+      if (r === 'shared') markBackup(b.dataset.sh);
+      else if (r === 'failed') toast('Sharing did not open. Try again, or use Download.', 4000);
     };
   });
   $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.b === pdfBase));
@@ -983,7 +1050,7 @@ function openExport() {
   if ($('#x-pdf-share')) {
     $('#x-pdf-share').onclick = async () => {
       // No silent fallback to a download: that is what attached a dead blob: link to shared files.
-      if (!(await share(readyPdf.f))) toast('Sharing did not open. Try again, or use Download.', 4000);
+      if ((await share(readyPdf.f)) === 'failed') toast('Sharing did not open. Try again, or use Download.', 4000);
     };
   }
   $('#x-copy').onclick = async () => {
@@ -1004,6 +1071,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------- Start ----------------
 load();
+pruneEntries().catch(() => {});
 if (!window.L) {
   document.body.insertAdjacentHTML('afterbegin', '<div style="background:#c62828;color:#fff;padding:8px;text-align:center;position:relative;z-index:5000">Map library did not load (no signal?). Pins still work; the map will show once online.</div>');
 }

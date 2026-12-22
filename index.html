@@ -19,14 +19,30 @@
   <section id="view-projects" class="view">
     <header class="bar"><img class="logo" src="assets/noi-mark-on-dark.svg" alt="" width="30" height="30"><h1>GPS Site Survey</h1><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span></header>
     <div class="scroll pad">
+      <div id="bk-banner" class="banner" hidden><div><b>Daily backup</b><span id="bk-banner-text" class="small"></span></div>
+        <button id="bk-banner-btn" class="btn primary">Back up</button></div>
       <button id="btn-new-project" class="btn primary big">+ New survey</button>
       <div id="project-list"></div>
-      <div class="muted small center gap-top">
-        Surveys are saved on this phone. Use Export → Backup to keep a copy.
+      <div class="list-block gap-top">
+        <h3>Backup</h3>
+        <div class="muted small">Surveys are saved on this phone only. Keep a copy somewhere else.</div>
+        <div id="bk-last" class="small"></div>
+        <div class="row"><button id="bk-all" class="btn primary" style="flex:1">Back up all</button>
+          <button id="bk-share" class="btn" style="flex:1">Share backup</button></div>
+        <div class="row"><button id="btn-restore" class="btn" style="flex:1">Restore from file</button>
+          <button id="bk-changes" class="btn" style="flex:1">Recent changes</button></div>
       </div>
       <div id="storage-status" class="storage small"></div>
-      <button id="btn-restore" class="btn ghost gap-top">Restore from backup file</button>
       <input id="file-restore" type="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+
+  <!-- Recent changes -->
+  <section id="view-changes" class="view" hidden>
+    <header class="bar"><button class="icon-btn" id="ch-back" aria-label="Back">‹</button><h1>Recent changes</h1></header>
+    <div class="scroll pad">
+      <p class="muted small" style="margin-top:0">Edits and deletions from the last 2 months on this phone, newest first.</p>
+      <div id="ch-list"></div>
     </div>
   </section>
 
