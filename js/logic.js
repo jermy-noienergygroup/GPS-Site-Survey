@@ -2,8 +2,8 @@
 //
 // Data format (schema 2)
 // Project: { schema, id, name, created, updated, styles[], lots[], curLot, pins[], nextN,
-//            lastBackup, changesSinceBackup }
-// Style:   { id, name, color, heads (the usual number per unit, >=1), lamp ('LED' | 'MH' | 'HPS' | other text | '') }
+//            lastBackup, changesSinceBackup, ledTypes (true once LED bulb and retrofit are told apart) }
+// Style:   { id, name, color, heads (the usual number per unit, >=1), lamp (one of LAMPS | other text | '') }
 // Pin:     { id, n, kind ('fixture' | 'photo'), t, lat, lng, acc, lot, items: [{ s: styleId, q }], watt, height,
 //            cond, notes, photoFlag, photos: [{ name, t }], moved, odd: { q, lamp } | null }
 // A 'photo' pin (photo spot) marks where photos or notes were taken; it has no fixtures and is left out of counts.
@@ -12,7 +12,9 @@
 
 export const SCHEMA = 2;
 export const FT_PER_M = 3.28084;
-export const LAMPS = ['LED', 'MH', 'HPS'];
+// 'LED' means a full LED fixture (nothing to replace). A bulb or a retrofit kit in an older fixture is its own type.
+export const LAMPS = ['LED', 'LED bulb', 'LED retrofit', 'MH', 'HPS'];
+export const lampLabel = (l) => (l === 'LED' ? 'LED fixture' : l);
 
 export const PALETTE = [
   '#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4',
@@ -55,7 +57,10 @@ export function guessStyleMeta(name) {
     heads = words[m[1].toLowerCase()] || parseInt(m[1], 10) || 1;
   }
   let lamp = '';
-  if (/\bLED\b/i.test(n)) lamp = 'LED';
+  const noCounts = n.replace(/\d+\s*-?\s*bulbs?\b/gi, ' '); // "2 bulb" is a count, not a lamp type
+  if (/\bLED\b/i.test(n) && /\bbulbs?\b/i.test(noCounts)) lamp = 'LED bulb';
+  else if (/\bretro\s*-?\s*fit(?:s|ted)?\b/i.test(n)) lamp = 'LED retrofit';
+  else if (/\bLED\b/i.test(n)) lamp = 'LED';
   else if (/\bMH\b|metal\s*halide/i.test(n)) lamp = 'MH';
   else if (/\bHPS\b|high\s*pressure\s*sodium/i.test(n)) lamp = 'HPS';
   return { heads: Math.max(1, Math.min(heads, 12)), lamp };
@@ -75,6 +80,7 @@ export function newProject(name, styleDefs = [], lotNames = []) {
     nextN: 1,
     lastBackup: null,
     changesSinceBackup: 0,
+    ledTypes: true,
   };
   for (const d of styleDefs) {
     if (typeof d === 'string') addStyle(p, d);
@@ -107,14 +113,27 @@ export function addStyle(project, name, meta = {}) {
 
 // Details that move from a style's name to the small line on its card. Display only: the saved name never changes.
 const HEAD_WORDS = /\b(?:\d+\s*-?\s*(?:heads?|hd|lamps?|bulbs?)|single|double|twin|triple|quad)\b(?:\s*-?\s*heads?\b)?/gi;
-const LAMP_WORDS = /\bLED\b|\bMH\b|\bHPS\b|\bmetal\s*halide\b|\bhigh\s*pressure\s*sodium\b/gi;
+const LAMP_WORDS = /\bLED\b(?:\s*fixtures?\b)?|\bMH\b|\bHPS\b|\bmetal\s*halide\b|\bhigh\s*pressure\s*sodium\b/gi;
+const LED_KIND_WORDS = { 'LED bulb': /\bbulbs?\b/gi, 'LED retrofit': /\bretro\s*-?\s*fit(?:s|ted)?\b/gi };
+
+// What to draw on the card.
+function styleKind(name) {
+  if (/\bpoles?\b|\bpost\s*tops?\b/i.test(name)) return 'pole';
+  if (/\bbollards?\b/i.test(name)) return 'bollard';
+  if (/\bcanopy\b|\bcanopies\b|\bsoffit\b|\bceiling\b/i.test(name)) return 'canopy';
+  if (/\bwall\s*packs?\b/i.test(name)) return 'wall';
+  if (/\bflood\s*(?:lights?)?\b/i.test(name)) return 'flood';
+  if (/\bspot\s*(?:lights?)?\b/i.test(name)) return 'spot';
+  if (/\bwall\b/i.test(name)) return 'wallbox';
+  return 'other';
+}
 const HEIGHT = /\b(\d+(?:\.\d+)?)\s*-?\s*(?:ft\b|feet\b|foot\b|')/i;
 const WATTS = /\b(\d+)\s*-?\s*w(?:atts?)?\b/i;
 const NOTE_WORDS = [[/\bflood\s*(?:lights?)?\b/i, 'Flood'], [/\bspot\s*(?:lights?)?\b/i, 'Spot']]; // add more here
 
-const tidy = (s) => s.replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,\-/·.]+|[\s,\-/·.]+$/g, '');
+const tidy = (s) => s.replace(/\(\s*\)/g, ' ').replace(/(?:\s*,)+\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,\-/·.]+|[\s,\-/·.]+$/g, '');
 
-// { title, lamp, details[] }: "38ft Round Pole 2 Head LED" -> Round Pole / LED / 2 heads, 38ft
+// { title, lamp, details[] } plus the parts for the drawing: "38ft Round Pole 2 Head LED" -> Round Pole / LED / 2 heads, 38ft
 export function styleCard(style) {
   let t = style.name;
   const take = (re, label) => {
@@ -125,14 +144,20 @@ export function styleCard(style) {
   };
   if (style.lamp) t = t.replace(LAMP_WORDS, ' '); // no lamp set: leave the word where it can be seen
   t = t.replace(HEAD_WORDS, ' ');
+  if (LED_KIND_WORDS[style.lamp]) t = t.replace(LED_KIND_WORDS[style.lamp], ' ');
   const height = take(HEIGHT, (m) => `${m[1]}ft`);
   const watts = take(WATTS, (m) => `${m[1]}W`);
   const beforeNotes = tidy(t);
   let notes = NOTE_WORDS.flatMap(([re, label]) => take(re, () => label));
   let title = tidy(t);
   if (!/[a-z]/i.test(title)) { title = beforeNotes; notes = []; } // the note is the only name it has
-  if (!/[a-z]/i.test(title)) return { title: style.name, lamp: style.lamp || '', details: [] };
+  const parts = {
+    kind: styleKind(style.name), postTop: /\bpost\s*tops?\b/i.test(style.name), heads: style.heads || 1,
+    height: height.length ? parseFloat(height[0]) : null, watts: watts[0] || '', notes,
+  };
+  if (!/[a-z]/i.test(title)) return { ...parts, title: style.name, lamp: style.lamp || '', details: [], watts: '', notes: [] };
   return {
+    ...parts,
     title: title[0].toUpperCase() + title.slice(1),
     lamp: style.lamp || '',
     details: [style.heads > 1 ? plural(style.heads, 'head') : '', ...height, ...watts, ...notes].filter(Boolean),
@@ -188,7 +213,10 @@ export function migrateProject(p) {
       if (s.lamp === undefined) s.lamp = g.lamp;
     }
     s.heads = clampHeads(s.heads);
+    // Once only: surveys from before the split had plain LED for all three. The name says which one it is.
+    if (!p.ledTypes && s.lamp === 'LED' && guessStyleMeta(s.name).lamp.startsWith('LED ')) s.lamp = guessStyleMeta(s.name).lamp;
   }
+  p.ledTypes = true;
   for (const pin of p.pins) {
     if (pin.odd === undefined) pin.odd = null;
     if (pin.kind !== 'fixture' && pin.kind !== 'photo') pin.kind = pin.items && pin.items.length ? 'fixture' : 'photo';
@@ -250,8 +278,8 @@ export function pinItemsText(project, pin) {
 export function oddText(project, pin) {
   if (!pin.odd || !pin.odd.q) return '';
   const base = pin.items.length ? styleById(project, pin.items[0].s) : null;
-  const baseLamp = base && base.lamp ? ` (style is ${base.lamp})` : '';
-  return `${plural(pin.odd.q, 'head')} ${pin.odd.lamp || 'different lamp'}${baseLamp}`;
+  const baseLamp = base && base.lamp ? ` (style is ${lampLabel(base.lamp)})` : '';
+  return `${plural(pin.odd.q, 'head')} ${lampLabel(pin.odd.lamp) || 'different lamp'}${baseLamp}`;
 }
 
 // ---------------- Counting ----------------
@@ -384,8 +412,8 @@ function rowsText(rows) {
 
 function lampsText(lamps, heads) {
   if (!lamps.length) return [];
-  if (lamps.length === 1 && lamps[0].qty === heads) return [`Heads: ${heads}pcs, ${lamps[0].lamp}.`];
-  return [`Heads: ${heads}pcs total`, ...lamps.map((l) => `- ${l.qty}pcs, ${l.lamp}`)];
+  if (lamps.length === 1 && lamps[0].qty === heads) return [`Heads: ${heads}pcs, ${lampLabel(lamps[0].lamp)}.`];
+  return [`Heads: ${heads}pcs total`, ...lamps.map((l) => `- ${l.qty}pcs, ${lampLabel(l.lamp)}`)];
 }
 
 export function spotLine(pin) {
@@ -475,8 +503,8 @@ export function toCSV(project) {
       const st = it ? styleById(project, it.s) : null;
       const hp = it ? itemHeads(project, it) : 1;
       return [
-        p.n, p.lot, it ? it.q : 0, it ? styleName(project, it.s) : '', it ? hp : '', it ? it.q * hp : 0, st ? st.lamp : '',
-        first && p.odd ? p.odd.q : '', first && p.odd ? p.odd.lamp : '',
+        p.n, p.lot, it ? it.q : 0, it ? styleName(project, it.s) : '', it ? hp : '', it ? it.q * hp : 0, st ? lampLabel(st.lamp) : '',
+        first && p.odd ? p.odd.q : '', first && p.odd ? lampLabel(p.odd.lamp) : '',
         p.lat.toFixed(7), p.lng.toFixed(7), toFt(p.acc), new Date(p.t).toISOString(),
         p.watt || '', p.height || '', p.cond || '', p.notes || '', (p.photos || []).map((x) => x.name).join(' '),
       ];

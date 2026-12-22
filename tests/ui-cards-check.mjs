@@ -16,7 +16,7 @@ await page.route(/^https:/, (r) => r.fulfill(r.request().url().endsWith('.js') ?
 await page.goto('http://localhost:8765/');
 await page.click('#btn-new-project');
 await page.fill('#setup-name', 'Test site');
-await page.fill('#setup-style-input', '38ft Round Pole 2 Head LED, 25ft Square Pole MH, Wall pack LED, Knuckle flood LED, Shoebox 400W MH');
+await page.fill('#setup-style-input', '38ft Round Pole 2 Head LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', '25ft Square Pole MH'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Wall pack LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Knuckle flood LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Shoebox 400W MH'); await page.click('#setup-style-add');
 await page.click('#setup-save');
 await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 const last = () => page.evaluate(() => { const c = window.__gss.cur; const p = c.pins[c.pins.length - 1]; return p.items.map((i) => ({ q: i.q, h: i.h })); });
@@ -42,7 +42,7 @@ await page.click('#btn-pin'); await page.click('.style-btn >> text=Wall pack'); 
 await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 2, h: undefined }]);
 
 // Move straight from a pin's popup (the stand-in map has no popups, so the popup is placed in the map by hand).
-const openPopup = () => page.evaluate(() => { document.querySelector('#fake-popup')?.remove(); const d = document.createElement('div'); d.id = 'fake-popup'; d.style.cssText = 'position:absolute;z-index:999;top:8px;left:8px;background:#fff;padding:12px;border-radius:12px;font-size:13px'; d.innerHTML = window.__gss.popupHtml(window.__gss.cur.pins[0]); document.querySelector('#map').append(d); });
+const openPopup = () => page.evaluate(() => { document.querySelector('#fake-popup')?.remove(); const d = document.createElement('div'); d.id = 'fake-popup'; d.style.cssText = 'position:absolute;z-index:999;top:8px;left:8px;background:#fff;width:300px;border-radius:12px'; d.innerHTML = `<div class="leaflet-popup-content">${window.__gss.popupHtml(window.__gss.cur.pins[0])}</div><a class="leaflet-popup-close-button" style="position:absolute;display:block">×</a>`; document.querySelector('#map').append(d); });
 const pos = () => page.evaluate(() => { const p = window.__gss.cur.pins[0]; return [p.lat, p.lng, !!p.moved]; });
 const before = await pos();
 await openPopup(); await page.waitForTimeout(2300); await page.screenshot({ path: '/tmp/shots5/4-popup.png' });
@@ -52,6 +52,13 @@ await page.screenshot({ path: '/tmp/shots5/5-move.png' });
 await page.click('#move-cancel'); assert.ok(await page.isVisible('#btn-pin')); assert.deepEqual(await pos(), before);
 await page.click('[data-move]'); await page.click('#move-done'); assert.deepEqual(await pos(), [40.0801, -74.2101, true]);
 await page.click('[data-edit]'); assert.ok(await page.isVisible('#sheet')); await page.click('#ps-cancel');
+
+// Real style names, all on one screen.
+await page.evaluate(() => window.__gss.addStyles(['30ft square pole 2 head LED retrofit', '30ft square pole LED bulb post top 1 head', '15ft square pole LED bulb post top 1 head', 'LED Wallpacks', 'Shoebox LED bulb wall mount', 'Knuckle Flood MH']));
+await page.click('#btn-pin'); await page.setViewportSize({ width: 390, height: 1300 }); await page.waitForTimeout(100);
+await page.screenshot({ path: '/tmp/shots5/7-real.png' }); await page.setViewportSize({ width: 390, height: 844 }); await page.click('#ps-cancel');
+await page.click('#survey-menu'); await page.click('#m-setup'); await page.fill('#setup-style-input', 'Bollard, black, 3ft'); await page.click('#setup-style-add');
+assert.equal(await page.locator('.sr-name >> text=Bollard, black, 3ft').count(), 1); await page.click('#setup-back');
 
 // Weak GPS: save and go straight to placing it.
 assert.equal(await page.locator('#ps-place').count(), 0);

@@ -4,7 +4,7 @@
 // Then: summary pages, a pin table and photo pages, built as real PDF text with pdf-lib (vendored).
 import {
   buildReport, pinItemsText, pinHeads, oddText, rowLabel, plural, toFt, distanceM,
-  spreadPoints, assignSlots, fmtTime, fmtDate, styleById, isPhotoSpot,
+  spreadPoints, assignSlots, fmtTime, fmtDate, styleById, isPhotoSpot, lampLabel,
 } from './logic.js';
 
 const BRAND = {
@@ -652,7 +652,7 @@ function drawLegend(ctx, project, report, box, o) {
   next(); ctx.fillText(`${report.units}pcs · ${plural(report.heads, 'head')}`, x, y);
   if (report.lamps.length) {
     ctx.font = `600 ${fs * 0.85}px ${BODY}`; ctx.fillStyle = BRAND.muted;
-    next(0.85); ctx.fillText(fitText(ctx, 'Heads: ' + report.lamps.map((l) => `${l.qty}pcs, ${l.lamp}`).join('. '), colW), x, y);
+    next(0.85); ctx.fillText(fitText(ctx, 'Heads: ' + report.lamps.map((l) => `${l.qty}pcs, ${lampLabel(l.lamp)}`).join('. '), colW), x, y);
   }
 
   if (o.showLots) {
@@ -813,7 +813,7 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
   if (report.lamps.length) {
     y -= 4;
     text(`Heads: ${report.heads}pcs total`, { f: bold, size: 10.5, color: C.navy });
-    for (const l of report.lamps) bullet(`${l.qty}pcs, ${l.lamp}`);
+    for (const l of report.lamps) bullet(`${l.qty}pcs, ${lampLabel(l.lamp)}`);
   }
   const lotTag = (p) => (report.multiLot ? `, ${p.lot}` : '');
   if (report.bad.length) {

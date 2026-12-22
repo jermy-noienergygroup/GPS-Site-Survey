@@ -21,14 +21,14 @@ await page.goto('http://localhost:8765/');
 
 await page.click('#btn-new-project');
 await page.fill('#setup-name', 'Test site');
-await page.fill('#setup-style-input', '38ft pole 2 Head LED, 3 Head MH pole, Wall pack');
+await page.fill('#setup-style-input', '38ft pole 2 Head LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', '3 Head MH pole'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Wall pack'); await page.click('#setup-style-add');
 await page.click('#setup-style-add');
 await page.click('[data-lamp="2|LED"]'); // wall pack -> LED
 await page.screenshot({ path: '/tmp/shots2/1-setup.png' });
 const heads = await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent));
 assert.deepEqual(heads, ['2', '3', '1']);
 // Renaming a style updates its head count when it was only guessed from the old name.
-await page.fill('#setup-style-input', '2 Head Knuckle flood');
+await page.fill('#setup-style-input', '2 Head Knuckle flood'); await page.click('#setup-style-add');
 await page.click('#setup-style-add');
 assert.equal((await page.$$eval('#setup-styles .hv', (els) => els.map((e) => e.textContent)))[3], '2');
 await page.click('[data-rn="3"]');
@@ -69,7 +69,7 @@ await page.click('#survey-menu');
 await page.screenshot({ path: '/tmp/shots2/4-menu.png' });
 await page.click('#m-export');
 const dl = page.waitForEvent('download');
-await page.click('[data-dl="json"]');
+await page.click('#x-files summary'); await page.click('[data-file="json"]');
 const backup = JSON.parse(readFileSync(await (await dl).path(), 'utf8'));
 assert.equal(backup.schema, 2);
 assert.equal(backup.pins[0].odd.q, 1);

@@ -1,9 +1,10 @@
 import {
   newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
-  clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
+  clampHeads, oddText, plural, assignPhotos, isPhotoSpot, fixturePins,
   styleCards, countsHeads, itemHeads, needsHeadTotal,
 } from './logic.js';
+import { cardInner, tagsHtml, lampButtons } from './cards.js';
 import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
 import { addEntry, listEntries } from './history.js';
 import * as od from './onedrive.js';
@@ -87,7 +88,7 @@ function styleDialog() {
       <input type="text" id="dlg-in" placeholder="e.g. 38ft pole 2 Head LED" autocomplete="off">
       <div class="sr-ctrl" style="margin-bottom:12px"><span class="muted small">Usual heads</span>
         <button class="step sm" id="dlg-hm">−</button><b class="hv" id="dlg-h">1</b><button class="step sm" id="dlg-hp">+</button>
-        <span class="seg tight" id="dlg-lamp">${LAMPS.map((l) => `<button data-l="${l}">${l}</button>`).join('')}</span></div>
+        <span class="seg tight" id="dlg-lamp">${lampButtons((l) => `data-l="${l}"`, '')}</span></div>
       <div class="btns"><button class="btn" id="dlg-no">Cancel</button><button class="btn primary" id="dlg-ok">Add</button></div></div>`;
     d.hidden = false;
     const inp = $('#dlg-in');
@@ -217,14 +218,12 @@ function renderBackupCard() {
     : 'No full backup yet. One tap saves every survey to a file.';
   $('#bk-last').textContent = last ? `Last full backup: ${fmtTime(last)}${need ? '. There are changes that aren\'t backed up.' : ''}` : 'No full backup yet.';
   $('#bk-all').disabled = !projects.length;
-  $('#bk-share').disabled = !projects.length;
-  $('#bk-share').hidden = !canShareFiles();
 }
-async function backupAll(viaShare) {
+async function backupAll() {
   const f = { name: `GPS surveys backup ${localDate()}.json`, type: 'application/json', text: JSON.stringify(buildBackup(projects)) };
-  if (viaShare) {
+  if (canShareFiles()) {
     const r = await share(f);
-    if (r === 'failed') toast('Sharing did not open. Try Back up all instead.', 4000);
+    if (r === 'failed') toast('Sharing did not open. Try again.', 4000);
     if (r !== 'shared') return;
   } else download(f);
   const t = Date.now();
@@ -234,9 +233,8 @@ async function backupAll(viaShare) {
   renderProjects();
   toast(`Backed up ${plural(projects.length, 'survey')}`);
 }
-$('#bk-all').onclick = () => backupAll(false);
-$('#bk-banner-btn').onclick = () => backupAll(false);
-$('#bk-share').onclick = () => backupAll(true);
+$('#bk-all').onclick = backupAll;
+$('#bk-banner-btn').onclick = backupAll;
 
 // ---------------- OneDrive ----------------
 function cloudLine(p) {
@@ -313,19 +311,25 @@ $('#od-open').onclick = async () => {
   });
 };
 
-// Finish a survey: the exact PDF you exported, plus every other export, saved to OneDrive.
+// Finish a survey, in one go: make the PDF if there isn't a current one, then save it, its photos and every other
+// export to OneDrive. Without OneDrive it stops after the PDF, ready to share.
 async function finishSurvey() {
-  if (!readyPdf || readyPdf.stamp !== pdfStamp()) { toast('Create the map PDF first, so you can check it'); return; }
+  const p = cur;
+  if (!p.pins.length) { toast('No pins yet'); return; }
+  const photos = pdfPhotos.projectId === p.id ? pdfPhotos.list : [];
+  // Photos are only held while the app is open, so a later finish could replace a PDF that had them.
+  const flagged = p.pins.filter((x) => x.photoFlag || (x.photos && x.photos.length)).length;
+  if (!photos.length && flagged && !(await confirmBox(`${plural(flagged, 'pin')} should have photos, but none are added right now. Finish without photos? The PDF won't show any.`, 'Finish without'))) return;
+  if (!(await ensurePdf())) return;
+  if (!od.connected()) { openExport(); return; }
   const files = [readyPdf.f, ...['txt', 'kml', 'csv', 'json'].map(fileFor)];
-  const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : []; // the same ones the PDF was made with
-  if (!(await confirmBox(`Finish "${cur.name}"? The PDF you just made, ${photos.length ? `its ${plural(photos.length, 'photo')}` : 'no photos (none were chosen)'} and all the other exports are saved to OneDrive. You can still edit the survey later.`, 'Finish'))) return;
-  try { files.push(...await photoFiles(photos)); } catch { toast('A photo could not be read. Choose the photos again, then create the PDF.', 5000); return; }
-  try { await od.finishSurvey(cur, surveyFileName(cur), files); } catch { toast('Could not keep the files on this phone. Free some space and try again.', 5000); return; }
+  try { files.push(...await photoFiles(photos)); } catch { toast('A photo could not be read. Add the photos again, then finish.', 5000); return; }
+  try { await od.finishSurvey(p, surveyFileName(p), files); } catch { toast('Could not keep the files on this phone. Free some space and try again.', 5000); return; }
   save();
   openExport();
-  toast('Saving the finished files…');
+  toast('Saving to OneDrive…');
   await od.saveNow();
-  if (cur && $('#x-finish')) openExport();
+  if (cur === p && $('#x-finish')) openExport();
 }
 // Full-size photos, named by the pin they belong to.
 async function photoFiles(photos) {
@@ -396,7 +400,7 @@ function renderSetupChips() {
         ${used.has(s.id) ? '' : `<button class="x" data-si="${i}" aria-label="Remove">×</button>`}</div>
       <div class="sr-ctrl"><span class="muted small">Usual heads</span>
         <button class="step sm" data-hm="${i}">−</button><b class="hv">${s.heads}</b><button class="step sm" data-hp="${i}">+</button>
-        <span class="seg tight">${LAMPS.map((l) => `<button data-lamp="${i}|${l}" class="${s.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span>
+        <span class="seg tight">${lampButtons((l) => `data-lamp="${i}|${l}"`, s.lamp)}</span>
       </div>
       ${s.headsGuessed ? '<div class="small warn">Guessed from the name. Check heads and lamp, then save.</div>' : ''}
     </div>`).join('') ||
@@ -431,9 +435,9 @@ function renderSetupChips() {
 
 function setupAddStyle() {
   const inp = $('#setup-style-input');
-  // Allow pasting several, comma separated.
-  for (const part of inp.value.split(',')) {
-    const n = part.trim();
+  // One entry is one style: commas are part of the name.
+  {
+    const n = inp.value.trim();
     if (n && !setupDraft.styles.some((s) => s.name.toLowerCase() === n.toLowerCase())) setupDraft.styles.push({ id: null, name: n, ...guessStyleMeta(n) });
   }
   inp.value = '';
@@ -506,6 +510,7 @@ let meMarker;
 let accCircle;
 let pinLayer;
 let follow = true;
+let popupOpen = false;
 let fix = null; // {lat, lng, acc, t}
 let gpsError = null;
 let watchId = null;
@@ -542,6 +547,9 @@ function initMap() {
   $('#btn-zin').onclick = () => map.zoomIn();
   $('#btn-zout').onclick = () => map.zoomOut();
   map.on('dragstart', () => setFollow(false));
+  // Following you would slide an open popup off the screen, so it waits until the popup is closed.
+  map.on('popupopen', () => { popupOpen = true; });
+  map.on('popupclose', () => { popupOpen = false; });
 
   // Buttons inside pin popups.
   map.getContainer().addEventListener('click', (e) => {
@@ -572,7 +580,7 @@ function startGps() {
       meMarker.setLatLng([fix.lat, fix.lng]);
       accCircle.setLatLng([fix.lat, fix.lng]).setRadius(fix.acc);
       if (!map.hasLayer(meMarker)) { meMarker.addTo(map); accCircle.addTo(map); map.setView([fix.lat, fix.lng], 19); }
-      else if (follow && !moving) map.panTo([fix.lat, fix.lng], { animate: true });
+      else if (follow && !moving && !popupOpen) map.panTo([fix.lat, fix.lng], { animate: true });
     }
     updateGpsUi();
   }, (err) => {
@@ -619,7 +627,7 @@ function pinIcon(pin) {
 
 function popupHtml(pin) {
   const heads = pinHeads(cur, pin);
-  return `<b>#${pin.n}</b> · ${esc(pin.lot)}<br>${isPhotoSpot(pin) ? '📷 Photo spot' : esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
+  return `<span class="popup-x"></span><b>#${pin.n}</b> · ${esc(pin.lot)}<br>${isPhotoSpot(pin) ? '📷 Photo spot' : esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
     `${needsHeadTotal(cur, pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
     `${pin.watt ? `<br>${esc(pin.watt)}` : ''}${pin.height ? `<br>Height ${esc(pin.height)}` : ''}` +
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
@@ -634,7 +642,7 @@ function drawPins() {
     pinLayer.clearLayers();
     for (const pin of cur.pins) {
       if (pin.id === moving) continue; // it is under the crosshair
-      L.marker([pin.lat, pin.lng], { icon: pinIcon(pin) }).bindPopup(popupHtml(pin)).addTo(pinLayer);
+      L.marker([pin.lat, pin.lng], { icon: pinIcon(pin) }).bindPopup(popupHtml(pin), { maxWidth: 270, minWidth: 200, autoPanPaddingTopLeft: [10, 10], autoPanPaddingBottomRight: [64, 10] }).addTo(pinLayer);
     }
   }
   const n = fixturePins(cur).length;
@@ -663,7 +671,7 @@ $('#survey-back').onclick = () => {
   endMove(false);
   closeSheet();
   if (od.connected()) od.saveNow();
-  else if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Export and backup)`, 4000);
+  else if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Finish and share)`, 4000);
   renderProjects();
 };
 
@@ -741,9 +749,9 @@ function openPinSheet(pin) {
             <div class="seg" id="ps-height-recent"></div>
           </label>
           <div class="field fixture-only">Heads with a different lamp
-            <div class="muted small" style="font-weight:400">For example 1 MH head on an LED pole</div>
+            <div class="muted small" style="font-weight:400">Changes the lamp on heads you already counted. For an extra fixture on the same pole, tap its card too.</div>
             <div class="row" style="align-items:center"><button class="step" id="ps-odd-m">−</button><b class="qty" id="ps-odd-q">${draft.odd ? draft.odd.q : 0}</b><button class="step" id="ps-odd-p">+</button>
-              <span class="seg tight" id="ps-odd-lamp">${LAMPS.map((l) => `<button data-l="${l}" class="${draft.odd && draft.odd.lamp === l ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+              <span class="seg tight" id="ps-odd-lamp">${lampButtons((l) => `data-l="${l}"`, draft.odd ? draft.odd.lamp : '')}</span></div>
           </div>
           <div class="field fixture-only">Condition
             <div class="seg" id="ps-cond">${['Working', 'Out', 'Damaged'].map((c) => `<button data-c="${c}" class="${draft.cond === c ? 'on' : ''}">${c}</button>`).join('')}</div>
@@ -776,7 +784,7 @@ function openPinSheet(pin) {
     q = Math.max(0, Math.min(q, maxOdd()));
     if (!q) { draft.odd = null; renderOdd(); return; }
     const base = draft.items.length ? styleById(cur, draft.items[0].s) : null;
-    const guess = lamp || (draft.odd && draft.odd.lamp) || (base && base.lamp === 'LED' ? 'MH' : base && base.lamp === 'MH' ? 'LED' : '');
+    const guess = lamp || (draft.odd && draft.odd.lamp) || (base && base.lamp.startsWith('LED') ? 'MH' : base && base.lamp === 'MH' ? 'LED' : '');
     draft.odd = { q, lamp: guess };
     renderOdd();
   };
@@ -827,10 +835,6 @@ function renderRecent(field, inputSel, boxSel) {
   });
 }
 
-function cardSub(c) {
-  return [c.lamp ? `<b>${esc(c.lamp)}</b>` : '', ...c.details.map(esc)].filter(Boolean).join(' · ');
-}
-
 const stepper = (it, unit, min) => {
   const n = unit === 'h' ? itemHeads(cur, it) : it.q;
   return `<button class="step" data-step="${it.s}|${unit}|-1" aria-label="Fewer" ${n <= min ? 'disabled' : ''}>−</button><span class="qty">${unit === 'h' ? plural(n, 'head') : `${n}pcs`}</span><button class="step" data-step="${it.s}|${unit}|1" aria-label="More">+</button>`;
@@ -841,9 +845,7 @@ function renderStylePicker() {
   const cards = styleCards(cur);
   const spot = draft.kind === 'photo';
   $('#ps-grid').innerHTML = `<button class="style-btn spot ${spot ? 'sel' : ''}" style="--c:#0071bc" id="ps-spot">📷 Photo spot<small>Notes and photos only, not counted</small></button>` + cur.styles.map((s) => {
-    const c = cards.get(s.id);
-    const sub = cardSub(c);
-    return `<button class="style-btn ${picked.has(s.id) ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}" aria-pressed="${picked.has(s.id)}">${esc(c.title)}${sub ? `<small>${sub}</small>` : ''}${picked.has(s.id) ? '<span class="badge">✓</span>' : ''}</button>`;
+    return `<button class="style-btn ${picked.has(s.id) ? 'sel' : ''}" style="--c:${s.color}" data-s="${s.id}" aria-pressed="${picked.has(s.id)}">${cardInner(cards.get(s.id))}${picked.has(s.id) ? '<span class="badge">✓</span>' : ''}</button>`;
   }).join('') + '<button class="style-btn add" id="ps-newstyle">+ New style</button>';
   $('#ps-grid').querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { draft.kind = 'fixture'; toggleStyle(b.dataset.s); }; });
   $('#ps-spot').onclick = () => {
@@ -860,13 +862,14 @@ function renderStylePicker() {
     draft.kind = 'fixture';
     if (!draft.items.some((it) => it.s === s.id)) toggleStyle(s.id); else renderStylePicker();
   };
-  const card = (it) => cards.get(it.s) || { title: styleName(cur, it.s), lamp: '', details: [] };
+  const card = (it) => cards.get(it.s) || { title: styleName(cur, it.s), lamp: '', details: [], notes: [], heads: 1 };
   const isPole = (it) => countsHeads(styleById(cur, it.s));
   // Main row: heads for a pole, pieces for anything else. The other number shows beside the name when it isn't 1.
   $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => {
     const other = isPole(it) ? (it.q > 1 ? `${it.q}pcs` : '') : (itemHeads(cur, it) > 1 ? `${plural(itemHeads(cur, it), 'head')} each` : '');
-    const sub = [card(it).lamp, other].filter(Boolean).join(' · ');
-    return `<div class="picked-row"><span class="name">${esc(card(it).title)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${isPole(it) ? stepper(it, 'h', 1) : stepper(it, 'q', 1)}</div>`;
+    const c = card(it);
+    const tags = tagsHtml({ ...c, heads: 1, watts: '', notes: [] }) + (other ? `<i class="tag">${other}</i>` : '');
+    return `<div class="picked-row"><span class="name">${c.height ? `${c.height}ft ` : ''}${esc(c.title)}${tags ? `<span class="sc-tags">${tags}</span>` : ''}</span>${isPole(it) ? stepper(it, 'h', 1) : stepper(it, 'q', 1)}</div>`;
   }).join('')
     : spot ? '<p class="muted small center">Photo spot: add a note under More details if you like. Photos get linked when you export.</p>'
       : '<p class="muted small center">Tap a style to select it. Tap it again to unselect.</p>';
@@ -975,8 +978,8 @@ $('#survey-menu').onclick = () => {
   openSheet(`<div class="sheet-head"><h2>${esc(cur.name)}</h2><button class="btn" id="m-close">Close</button></div>
     <div class="scroll pad">
       <button class="menu-item" id="m-list">List and totals<small>Counts by lot, every pin, tap to edit</small></button>
-      <button class="menu-item" id="m-export">Export and backup<small>Map PDF with photos, summary text, KML, CSV, backup file</small>
-        ${cur.changesSinceBackup > 0 && cur.pins.length ? `<small class="warn">${plural(cur.changesSinceBackup, 'change')} since the last backup</small>` : ''}</button>
+      <button class="menu-item" id="m-export">Finish and share<small>${od.connected() ? 'Save the PDF, photos and all files to OneDrive, or send one file' : 'Map PDF with photos, or send one file'}</small>
+        ${!od.connected() && cur.changesSinceBackup > 0 && cur.pins.length ? `<small class="warn">${plural(cur.changesSinceBackup, 'change')} since the last backup</small>` : ''}</button>
       <button class="menu-item" id="m-changes">Recent changes<small>Undo an edit or deletion</small></button>
       <button class="menu-item" id="m-setup">Edit survey<small>Name, styles, lots, delete</small></button>
     </div>`);
@@ -1056,15 +1059,7 @@ function pdfStamp() {
   const n = pdfPhotos.projectId === cur.id ? pdfPhotos.list.map((m) => m.name + ':' + (m.pinId || '')).join(',') : '';
   return `${cur.id}|${cur.updated}|${pdfBase}|${n}`;
 }
-function pdfReadyHtml(shareOk) {
-  const ready = readyPdf && readyPdf.stamp === pdfStamp();
-  if (!ready) return '<div class="row"><button class="btn primary" id="x-pdf-build" style="flex:1">Create PDF</button></div>';
-  const mb = (readyPdf.f.bytes.length / 1048576).toFixed(1);
-  return `<div class="pdf-ready small">PDF ready, ${mb} MB${shareOk ? '. Share opens your phone\'s share sheet, with Save to Files.' : ''}</div>
-    <div class="row">${shareOk ? '<button class="btn primary" id="x-pdf-share" style="flex:1">Share PDF</button>' : ''}
-    <button class="btn ${shareOk ? '' : 'primary'}" id="x-pdf-dl" style="flex:1">Download</button></div>
-    <button class="btn ghost small" id="x-pdf-rebuild">Create again</button>`;
-}
+const pdfIsReady = () => !!readyPdf && readyPdf.stamp === pdfStamp();
 
 // Photos picked for the PDF are kept only in memory, for the current survey, until the app closes.
 let pdfPhotos = { projectId: null, list: [] };
@@ -1127,43 +1122,52 @@ $('#file-pdf-photos').onchange = async (e) => {
   openExport();
 };
 
+// Where this survey stands, for the top of the finish screen.
+function finishStatus() {
+  if (!od.connected()) return pdfIsReady() ? '<p class="fin ok">✓ PDF ready. Share it below.</p>' : '';
+  const rec = od.recordOf(cur.id);
+  if (!rec.finishedU) return '<p class="fin">Not finished yet. Your pins are saved as you go.</p>';
+  if (rec.finishedU !== cur.updated) return '<p class="fin warnbox">Changed since you finished. Finish again to update the files.</p>';
+  return rec.finishedAt ? `<p class="fin ok">✓ Finished ${fmtTime(rec.finishedAt)}. Everything is in OneDrive, in Completed.</p>`
+    : '<p class="fin warnbox">Finished. The files are on this phone and will go to OneDrive when it connects.</p>';
+}
+
 function openExport() {
   const shareOk = canShareFiles();
+  const on = od.connected();
+  const list = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
+  const rec = od.recordOf(cur.id);
+  const done = on ? rec.finishedU === cur.updated : pdfIsReady();
+  const verb = shareOk ? 'Share' : 'Download';
+  const openFiles = $('#x-files') ? $('#x-files').open : false;
   const rows = [
-    ['txt', 'Summary (.txt)', 'Your list with totals'],
-    ['kml', 'Map file (.kml)', 'Opens in Google Earth or Google My Maps'],
-    ['csv', 'Spreadsheet (.csv)', 'One row per fixture style per pin'],
-    ['json', 'Backup (.json)', 'Restore this survey on any phone'],
+    ['txt', 'Summary', 'Your list with totals'],
+    ['csv', 'Spreadsheet', 'One row per fixture'],
+    ['kml', 'Google Earth map', 'Also opens in Google My Maps'],
+    ['json', 'Backup of this survey', 'Restores it on any phone'],
   ];
-  openSheet(`<div class="sheet-head"><h2>Export and backup</h2><button class="btn" id="x-close">Close</button></div>
-    <div class="scroll pad">
-      <div class="list-block"><b>Map PDF</b><div class="muted small">Site map with numbered pins, lots, legend and scale, plus the summary</div>
-        <div class="seg" id="x-base"><button data-b="sat" class="on">Satellite</button><button data-b="street">Street map</button></div>
-        <div class="pdf-photos"><div id="x-photo-status" class="small">${pdfPhotoStatus()}</div>
-          <div class="row"><button class="btn" id="x-photos" style="flex:1">${pdfPhotos.list.length ? 'Choose different photos' : 'Add photos from camera roll'}</button>
-          ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div>
+  openSheet(`<div class="sheet-head"><h2>Finish and share</h2><button class="btn" id="x-close">Close</button></div>
+    <div class="scroll pad" id="x-body">
+      <div class="list-block" id="x-finish">
+        ${finishStatus()}
+        <div class="fin-step"><b>Photos</b><div id="x-photo-status" class="small">${pdfPhotoStatus()}</div>
+          <div class="row"><button class="btn" id="x-photos" style="flex:1">${list.length ? 'Choose different photos' : 'Add photos'}</button>
+          ${list.length ? '<button class="btn" id="x-photos-clear">Remove</button>' : ''}</div>
           ${photoReviewHtml()}</div>
-        ${pdfReadyHtml(shareOk)}</div>
-      ${od.connected() ? `<div class="list-block" id="x-finish"><b>Finish survey</b><div class="muted small">Saves this PDF, its photos and every export below to OneDrive, in Completed</div>
-        ${od.recordOf(cur.id).finishedU ? cloudLine(cur) : ''}
-        <div class="row"><button class="btn primary" id="x-finish-btn" style="flex:1">${od.recordOf(cur.id).finishedU ? 'Finish again' : 'Finish and save'}</button></div></div>` : ''}
-      <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>
-        ${navigator.share ? '<button class="btn" id="x-sharetext" style="flex:1">Share summary text</button>' : ''}</div>
-      ${rows.map(([k, label, sub]) => `<div class="list-block"><b>${label}</b><div class="muted small">${sub}</div>
-        <div class="row"><button class="btn" data-dl="${k}" style="flex:1">Download</button>
-        ${shareOk ? `<button class="btn" data-sh="${k}" style="flex:1">Share</button>` : ''}</div></div>`).join('')}
-      <p class="muted small">Last backup: ${cur.lastBackup ? fmtTime(cur.lastBackup) : 'never'}</p>
-      <pre class="summary">${esc(summaryText(cur))}</pre>
+        <div class="fin-step inline"><b>Map background</b>
+          <div class="seg tight" id="x-base"><button data-b="sat">Satellite</button><button data-b="street">Street</button></div></div>
+        <button class="btn big ${done ? '' : 'primary'}" id="x-finish-btn">${on ? (rec.finishedU ? 'Finish again' : 'Finish survey') : done ? 'Create PDF again' : 'Create PDF'}</button>
+        ${done ? '' : `<div class="muted small center" style="margin-top:6px">${on ? 'Makes the PDF and saves everything to OneDrive' : 'Sign in to OneDrive on the first screen to save everything in one tap'}</div>`}
+        ${pdfIsReady() ? `<button class="btn big primary gap-top" id="x-pdf-send">${verb} PDF</button>` : ''}
+      </div>
+      <details class="more" id="x-files" ${openFiles ? 'open' : ''}><summary>Send one file</summary><div class="inner">
+        ${pdfIsReady() ? '' : `<div class="file-row"><span><b>Map PDF</b><small>Without finishing the survey</small></span><button class="btn" id="x-pdf-build">Create</button></div>`}
+        ${rows.map(([k, label, sub]) => `<div class="file-row"><span><b>${label}</b><small>${sub}</small></span><button class="btn" data-file="${k}">${verb}</button></div>`).join('')}
+        <div class="file-row"><span><b>Summary as text</b><small>To paste into a message</small></span><button class="btn" id="x-copy">Copy</button></div>
+      </div></details>
     </div>`);
   $('#x-close').onclick = closeSheet;
-  const markBackup = (k) => {
-    if (k !== 'json') return;
-    cur.lastBackup = Date.now();
-    cur.changesSinceBackup = 0;
-    save();
-    drawPins();
-  };
-  if ($('#x-finish-btn')) $('#x-finish-btn').onclick = finishSurvey;
+  $('#x-finish-btn').onclick = finishSurvey;
   $('#x-photos').onclick = () => $('#file-pdf-photos').click();
   $('#sheet').querySelectorAll('[data-pi]').forEach((sel) => {
     sel.onchange = () => {
@@ -1171,53 +1175,66 @@ function openExport() {
       m.pinId = sel.value || null;
       m.how = m.pinId ? 'your choice' : 'not linked';
       applyPhotoLinks(pdfPhotos.list);
-      $('#x-photo-status').textContent = pdfPhotoStatus();
+      openExport(); // the PDF and the finished files no longer match
+      $('#sheet details.review').open = true;
     };
   });
   if ($('#x-photos-clear')) $('#x-photos-clear').onclick = () => { pdfPhotos = { projectId: cur.id, list: [] }; openExport(); };
-  $('#sheet').querySelectorAll('[data-dl]').forEach((b) => { b.onclick = () => { download(fileFor(b.dataset.dl)); markBackup(b.dataset.dl); }; });
-  $('#sheet').querySelectorAll('[data-sh]').forEach((b) => {
+  // One button per file: the phone's share sheet also has Save to Files. Browsers without one download instead.
+  const send = async (f) => {
+    if (!shareOk) { download(f); return true; }
+    const r = await share(f);
+    if (r === 'failed') toast('Sharing did not open. Try again.', 4000);
+    return r === 'shared';
+  };
+  $('#sheet').querySelectorAll('[data-file]').forEach((b) => {
     b.onclick = async () => {
-      const f = fileFor(b.dataset.sh);
-      const r = await share(f);
-      if (r === 'shared') markBackup(b.dataset.sh);
-      else if (r === 'failed') toast('Sharing did not open. Try again, or use Download.', 4000);
+      if (!(await send(fileFor(b.dataset.file))) || b.dataset.file !== 'json') return;
+      cur.lastBackup = Date.now();
+      cur.changesSinceBackup = 0;
+      save();
+      drawPins();
     };
   });
-  $('#x-base').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.b === pdfBase));
   $('#x-base').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.b === pdfBase);
     b.onclick = () => { if (pdfBase !== b.dataset.b) { pdfBase = b.dataset.b; openExport(); } };
   });
-  const buildPdf = async () => {
-    if (!cur.pins.length) { toast('No pins yet'); return; }
-    const b = $('#x-pdf-build') || $('#x-pdf-rebuild');
-    if (b) { b.disabled = true; b.textContent = 'Creating…'; }
-    try {
-      const { buildMapPdf } = await import('./pdf.js');
-      const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : [];
-      const bytes = await buildMapPdf(cur, { base: pdfBase, photos, onProgress: (m) => toast(m, 20000) });
-      readyPdf = { stamp: pdfStamp(), f: { name: `${safeFileName(cur.name)}-map-${new Date().toISOString().slice(0, 10)}.pdf`, type: 'application/pdf', bytes } };
-      toast('PDF ready');
-      openExport();
-    } catch (e) {
-      console.error(e);
-      toast('PDF failed: ' + (e && e.message ? e.message : e), 5000);
-      if (b) { b.disabled = false; b.textContent = 'Create PDF'; }
-    }
-  };
-  if ($('#x-pdf-build')) $('#x-pdf-build').onclick = buildPdf;
-  if ($('#x-pdf-rebuild')) $('#x-pdf-rebuild').onclick = buildPdf;
-  if ($('#x-pdf-dl')) $('#x-pdf-dl').onclick = () => download(readyPdf.f);
-  if ($('#x-pdf-share')) {
-    $('#x-pdf-share').onclick = async () => {
-      // No silent fallback to a download: that is what attached a dead blob: link to shared files.
-      if ((await share(readyPdf.f)) === 'failed') toast('Sharing did not open. Try again, or use Download.', 4000);
-    };
-  }
+  if ($('#x-pdf-build')) $('#x-pdf-build').onclick = async () => { if (await ensurePdf()) openExport(); };
+  if ($('#x-pdf-send')) $('#x-pdf-send').onclick = () => send(readyPdf.f);
   $('#x-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(summaryText(cur)); toast('Summary copied'); } catch { toast('Copy failed: long-press the text below instead'); }
+    try { await navigator.clipboard.writeText(summaryText(cur)); toast('Summary copied'); } catch { toast('Copy failed. Share the Summary file instead.', 4000); }
   };
-  if ($('#x-sharetext')) $('#x-sharetext').onclick = () => navigator.share({ text: summaryText(cur), title: cur.name }).catch(() => {});
+}
+
+// Make the PDF unless the current one still matches the survey. True when it is ready and the finish screen is still open.
+async function ensurePdf() {
+  if (pdfIsReady()) return true;
+  const p = cur;
+  if (!p.pins.length) { toast('No pins yet'); return false; }
+  const body = $('#x-body');
+  const b = $('#x-finish-btn');
+  body.inert = true; // nothing may change while it is being made; Close still works and stops here
+  const label = b.textContent;
+  b.textContent = 'Creating the PDF…';
+  b.classList.add('primary');
+  try {
+    const { buildMapPdf } = await import('./pdf.js');
+    const stamp = pdfStamp();
+    const photos = pdfPhotos.projectId === p.id ? pdfPhotos.list : [];
+    const bytes = await buildMapPdf(p, { base: pdfBase, photos, onProgress: (m) => toast(m, 20000) });
+    if (cur !== p || !body.isConnected) { toast('Stopped. The survey was not finished.', 3500); return false; }
+    readyPdf = { stamp, f: { name: `${safeFileName(p.name)}-map-${new Date().toISOString().slice(0, 10)}.pdf`, type: 'application/pdf', bytes } };
+    toast('PDF ready');
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast('PDF failed: ' + (e && e.message ? e.message : e), 5000);
+    return false;
+  } finally {
+    body.inert = false;
+    b.textContent = label;
+  }
 }
 
 // ---------------- Screen wake lock ----------------
@@ -1257,4 +1274,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // Expose for debugging/tests.
-window.__gss = { popupHtml, get projects() { return projects; }, get cur() { return cur; }, setFix(f) { fix = { ...f, t: Date.now() }; updateGpsUi(); } };
+window.__gss = { popupHtml, addStyles(names) { names.forEach((n) => addStyle(cur, n)); }, get projects() { return projects; }, get cur() { return cur; }, setFix(f) { fix = { ...f, t: Date.now() }; updateGpsUi(); } };

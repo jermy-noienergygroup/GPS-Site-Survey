@@ -7,21 +7,21 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 ## Using it
 
 1. Open the link on your phone and add it to the home screen (Chrome: ⋮ → Add to Home screen / Install app). Allow location when asked.
-2. **New survey**: name it, add the fixture and pole styles for this site (comma separated works), and optionally lots or zones. Each style has its **usual heads** and an optional **lamp type** (LED, MH, HPS; leave it blank when it doesn't matter). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
+2. **New survey**: name it, add the fixture and pole styles for this site (one at a time; a name can have commas in it), and optionally lots or zones (comma separated works). Each style has its **usual heads** and an optional **lamp type** (LED fixture, LED bulb, LED retrofit, MH, HPS; plain "LED" in a name means a full LED fixture; leave it blank when it doesn't matter). Both are guessed from the name ("38ft pole 2 Head LED" → 2 heads, LED); check them before you start.
 3. **Survey screen**: the map is on top with your live position. The badge shows GPS accuracy (green ≤16ft, yellow ≤40ft, red worse). The chip next to it is the current lot; tap it to switch lots or add one.
 4. **PIN HERE** saves your position at the moment you tap, then opens the pin sheet:
    - When GPS is weak (worse than ±40ft), there is also a *Save and place it on the map* button.
    - Tap a style to select it; tap it again to unselect.
    - − / + counts **heads** when the style name has the word "pole", and **pieces** for everything else. The other number is under More details, for the rare spot that needs it.
-   - Cards show what the fixture is, with the details underneath: lamp type, usual heads (2 or more), height, wattage, then flood or spot. Only the card is shortened; lists and exports keep the full name. The words are listed at `styleCard` in `js/logic.js`.
+   - Cards show what the fixture is, a drawing (poles are to scale, with their heads) and labels: lamp type in its own colour, usual heads (2 or more), height, wattage, then flood or spot. Only the card is shortened; lists and exports keep the full name. The words are listed at `styleCard` in `js/logic.js`.
    - **📷 Photo spot** marks a place for notes and photos only (a lot overview, a sign). It shows as a blue camera tile, is left out of pin counts and totals, and gets its own "Photo spots" section.
    - **+ New style** adds a style to this survey for all later pins.
    - **📷 Photo taken** sits beside More details, one tap on any pin.
-   - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition and notes. Recent wattages and heights show as one-tap chips.
+   - **More details** (collapsed) has wattage, height, **heads with a different lamp** (this changes the lamp on heads already counted; for an extra fixture on the same pole, tap its card too), condition and notes. Recent wattages and heights show as one-tap chips.
 5. Tap a pin on the map → **Move** to slide the map until the crosshair is on the right spot, or **Edit** to change it, re-pin it where you stand, or delete it.
 6. **☰ menu**:
    - **List and totals**: pcs-first counts by lot and overall, plus every pin.
-   - **Export and backup**: a **map PDF** (satellite or street) with numbered pins, shaded lots, legend, scale and north arrow, then the summary, pin table and photo pages; the summary as text; KML (Google Earth / My Maps); CSV; and a backup file.
+   - **Finish and share**: *Finish survey* makes the map PDF and, with OneDrive connected, saves everything there in one tap. *Send one file* has each file on its own. The files are a **map PDF** (satellite or street) with numbered pins, shaded lots, legend, scale and north arrow, then the summary, pin table and photo pages; the summary as text; KML (Google Earth / My Maps); CSV; and a backup file.
      - **Photos are linked here and only here.** Tap *Add photos from camera roll* before downloading the PDF. Each photo is matched to a pin by time, or by GPS when it was clearly taken elsewhere. The links are saved to the pins, and *Review matches* lets you change any. Within 25ft of its pin a photo shows as a badge on the pin; farther away it gets its own camera icon with a line to the pin. Up to 6 appear as callouts around the map. The photos themselves are never stored in the app, so pick them again for each new PDF.
    - **Edit survey**: rename, add or remove styles and lots (only unused ones can be removed), delete the survey.
 
@@ -29,7 +29,7 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
 
 Surveys are saved in the phone's browser storage. The ☰ button shows an amber dot and the survey list shows "Not backed up" when there are changes since the last backup, and a daily banner offers a one-tap backup; the first screen also says whether the phone keeps the storage permanently. Nothing is sent to GitHub or any server, except your own OneDrive if you connect it. Clearing the browser's site data deletes them, so **back up** after each survey:
 
-- **Back up all** (first screen) saves every survey to one file. Export → Backup still saves a single survey.
+- **Back up all** (first screen) saves every survey to one file. Finish and share → Send one file saves a single survey.
 - **Restore from file** takes either kind, on any phone. It only adds surveys and pins that are missing; nothing on the phone is changed or removed. Pins deleted since the backup come back.
 - **Recent changes** lists the last 20 edits and deletions per survey, for 30 days, with an Undo for each. It is kept on that phone.
 
@@ -38,7 +38,7 @@ Surveys are saved in the phone's browser storage. The ☰ button shows an amber 
 Set up in `js/config.js` (an empty `clientId` hides it). Once you sign in with a work account, the app does two things in its own OneDrive folder (Apps):
 
 - **Current surveys:** one file per survey, always its current state. Readable at the top (counts, pins, short change list), with everything needed to carry on underneath. Saved a few seconds after each change. A green dot means everything is saved; *Open from OneDrive* brings a survey back on any phone. Deleting a survey from the phone leaves its file.
-- **Completed:** Export → *Finish survey* saves the exact PDF you just made, the full-size photos chosen for it (named by pin, in a Photos folder), and the summary, KML, CSV and backup file. You can keep editing and finish again.
+- **Completed:** ☰ → Finish and share → *Finish survey* makes the PDF if needed and saves it, the full-size photos chosen for it (named by pin, in a Photos folder), and the summary, KML, CSV and backup file. You can keep editing and finish again.
 
 With no signal, changes and finished files wait on the phone. Microsoft ends browser sign-ins after 24 hours, so the first screen asks you to sign in once a day, before the old sign-in runs out. A file that another phone saved is never written over: the second phone continues in its own file.
 
@@ -61,6 +61,7 @@ The app works with no signal once it has been opened online once. Map tiles you 
 | `js/pdf.js` | Map PDF: stitches map tiles onto a canvas, draws pins/lots/legend, adds summary pages |
 | `js/vendor/pdf-lib.esm.min.js` | [pdf-lib](https://pdf-lib.js.org) 1.17.1 (MIT), bundled so PDFs work offline |
 | `js/logic.js` | Counts, summary text, CSV, KML, photo matching, EXIF reader (no browser code; tested) |
+| `js/cards.js` | The drawings and labels on the style cards |
 | `js/backup.js` | Backup file, add-only restore, change history and undo (no browser code; tested) |
 | `js/history.js` | On-phone storage for recent changes and files waiting for OneDrive |
 | `js/onedrive.js`, `js/config.js` | OneDrive sign-in and saving; its settings |

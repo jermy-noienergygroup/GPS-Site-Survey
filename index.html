@@ -32,15 +32,13 @@
           <button id="od-open" class="btn" style="flex:1" hidden>Open from OneDrive</button></div>
         <div id="od-account" class="muted small" style="margin-top:8px" hidden><span id="od-email"></span> <button id="od-off" class="link">Stop saving</button></div>
       </div>
-      <div class="list-block gap-top">
-        <h3>Backup file</h3>
+      <details class="more gap-top" id="bk-card"><summary>Backup file, restore and undo</summary><div class="inner">
         <div class="muted small">A copy you save or send yourself.</div>
         <div id="bk-last" class="small"></div>
-        <div class="row"><button id="bk-all" class="btn primary" style="flex:1">Back up all</button>
-          <button id="bk-share" class="btn" style="flex:1">Share backup</button></div>
+        <div class="row"><button id="bk-all" class="btn" style="flex:1">Back up all surveys</button></div>
         <div class="row"><button id="btn-restore" class="btn" style="flex:1">Restore from file</button>
           <button id="bk-changes" class="btn" style="flex:1">Recent changes</button></div>
-      </div>
+      </div></details>
       <div id="storage-status" class="storage small"></div>
       <input id="file-restore" type="file" accept=".json,application/json" hidden>
     </div>

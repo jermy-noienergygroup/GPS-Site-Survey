@@ -1,5 +1,6 @@
 // Run with: TZ=America/New_York node tests/test-logic.mjs
 import assert from 'node:assert/strict';
+import { poleUnits } from '../js/cards.js';
 import { readFileSync } from 'node:fs';
 import {
   newProject, addStyle, summaryText, toCSV, toKML, matchPhotos, readExif, tally, distanceM, buildReport,
@@ -71,8 +72,8 @@ test('summary uses pcs-first style with heads and sections', () => {
   assert.match(s, /Surveyed Nov 20, 2026, 5 pins, 6pcs, 11 heads/);
   assert.match(s, /Lot A\n- 2pcs, Pole 2 Head LED \(4 heads\)\n    - 2pcs, 150W/);
   assert.match(s, /Lot B\n2pcs, Wall pack\./);
-  assert.match(s, /Heads: 11pcs total\n- 7pcs, LED\n- 4pcs, MH/);
-  assert.match(s, /Mixed lamps\n- #3, Lot A: 1 head LED \(style is MH\) on 1pcs, Pole 3 Head MH\. 1pcs, 2 Head MH Flood/);
+  assert.match(s, /Heads: 11pcs total\n- 7pcs, LED fixture\n- 4pcs, MH/);
+  assert.match(s, /Mixed lamps\n- #3, Lot A: 1 head LED fixture \(style is MH\) on 1pcs, Pole 3 Head MH\. 1pcs, 2 Head MH Flood/);
   assert.match(s, /Pins with notes\n- #3, Lot A: "arm bent, "check""/);
   assert.doesNotMatch(s, /Wall pack: \d/);
 });
@@ -82,7 +83,7 @@ test('single lot, single style', () => {
   q.pins.push({ id: 'x', n: 1, lat: 1, lng: 1, acc: 3, t: t0, lot: q.lots[0], items: [{ s: q.styles[0].id, q: 3 }], photos: [], odd: null, notes: '', watt: '', height: '', cond: '' });
   const s = summaryText(q);
   assert.match(s, /Totals, Main lot\n- 3pcs, A \(1 location\)/);
-  assert.match(s, /Heads: 3pcs, LED\./);
+  assert.match(s, /Heads: 3pcs, LED fixture\./);
   assert.match(s, /1 pin, 3pcs, 3 heads/);
 });
 
@@ -256,6 +257,38 @@ test('heads set on a pin override the usual count everywhere', () => {
   assert.match(text, /- #2 \| 1pcs, Round Pole 2 Head LED \(3 heads\)\n/);
   const rows = toCSV(q).split('\r\n').map((l) => l.split(','));
   assert.equal(rows.slice(1).reduce((a, l) => a + Number(l[5]), 0), 9);
+});
+
+test('LED fixture, LED bulb and LED retrofit are told apart', () => {
+  const lamp = (n) => guessStyleMeta(n).lamp;
+  assert.equal(lamp('LED Wallpacks'), 'LED');
+  assert.equal(lamp('Shoebox LED fixture'), 'LED');
+  assert.equal(lamp('Shoebox LED bulb wall mount'), 'LED bulb');
+  assert.equal(lamp('30ft square pole 2 head LED retrofit'), 'LED retrofit');
+  assert.equal(lamp('4ft 2 bulb LED'), 'LED'); // a count, not a type
+  assert.equal(lamp('MH bulb'), 'MH');
+});
+test('a survey from before the split is sorted out once, by name, and later choices are kept', () => {
+  const q = newProject('Old', ['LED Wallpacks', 'Shoebox LED bulb wall mount', '30ft square pole 2 head LED retrofit', 'Knuckle Flood']);
+  q.styles.forEach((s) => { if (s.lamp) s.lamp = 'LED'; }); delete q.ledTypes; q.styles[3].lamp = 'MH';
+  q.styles.forEach((s, i) => q.pins.push({ id: 'o' + i, n: i + 1, kind: 'fixture', t: 1, lat: 40, lng: -74, acc: 3, lot: 'Main lot', items: [{ s: s.id, q: 1 }], watt: '', height: '', cond: '', notes: '', photos: [], odd: null }));
+  migrateProject(q);
+  assert.deepEqual(q.styles.map((s) => s.lamp), ['LED', 'LED bulb', 'LED retrofit', 'MH']);
+  assert.match(summaryText(q), /Heads: 5pcs total\n- 1pcs, LED fixture\n- 1pcs, LED bulb\n- 2pcs, LED retrofit\n- 1pcs, MH/);
+  q.styles[1].lamp = 'LED'; migrateProject(q);
+  assert.equal(q.styles[1].lamp, 'LED');
+});
+test('cards from a real survey', () => {
+  const card = (name) => { const c = styleCard({ name, ...guessStyleMeta(name) }); return [c.title, c.lamp, ...c.details, c.kind].join(' | '); };
+  assert.equal(card('15ft square pole LED bulb post top 1 head'), 'Square pole post top | LED bulb | 15ft | pole');
+  assert.equal(card('30ft square pole 2 head LED retrofit'), 'Square pole | LED retrofit | 2 heads | 30ft | pole');
+  assert.equal(card('LED Wallpacks'), 'Wallpacks | LED | wall');
+  assert.equal(card('Shoebox LED bulb wall mount'), 'Shoebox wall mount | LED bulb | wallbox');
+  assert.equal(card('Knuckle Flood'), 'Knuckle |  | Flood | flood');
+  assert.equal(card('Pole, square, 30ft, LED, 2 head'), 'Pole, square | LED | 2 heads | 30ft | pole');
+});
+test('a 30ft pole is drawn twice as tall as a 15ft one', () => {
+  assert.equal(poleUnits(30), poleUnits(15) * 2);
 });
 
 console.log(`\n${passed} tests passed`);

@@ -105,10 +105,11 @@ async function exportPdf(page, file, photoFiles = []) {
     await page.waitForFunction(() => /photos?:/.test(document.querySelector('#x-photo-status')?.textContent || ''));
     console.log('photo status:', await page.textContent('#x-photo-status'));
   }
-  await page.click('#x-pdf-build');
-  await page.waitForSelector('#x-pdf-dl', { timeout: 90000 });
+  await page.click('#x-finish-btn'); // no OneDrive here, so this only makes the PDF
+  if (!photoFiles.length && await page.isVisible('#dialog')) await page.click('#dlg-ok'); // finishing without photos
+  await page.waitForSelector('#x-pdf-send', { timeout: 90000 });
   const dl = page.waitForEvent('download', { timeout: 30000 });
-  await page.click('#x-pdf-dl');
+  await page.click('#x-pdf-send');
   await (await dl).saveAs(file);
   await page.click('#x-close');
 }

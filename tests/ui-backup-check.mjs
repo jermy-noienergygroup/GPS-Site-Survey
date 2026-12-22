@@ -23,21 +23,22 @@ const changes = () => page.evaluate(() => window.__gss.projects[0].changesSinceB
 
 await page.click('#btn-new-project');
 await page.fill('#setup-name', 'Test site');
-await page.fill('#setup-style-input', 'Wall pack');
+await page.fill('#setup-style-input', 'Wall pack'); await page.click('#setup-style-add');
 await page.click('#setup-save');
 await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 for (let i = 0; i < 2; i++) { await page.click('#btn-pin'); await page.click('.style-btn >> text=Wall pack'); await page.click('#ps-save'); }
 
 // A cancelled share must not count as a backup, in the survey's own export or for all surveys.
 await page.evaluate(() => { window.__cancel = true; });
-await page.click('#survey-menu'); await page.click('#m-export'); await page.click('[data-sh="json"]');
+await page.click('#survey-menu'); await page.click('#m-export'); await page.click('#x-files summary'); await page.click('[data-file="json"]');
 await page.waitForTimeout(100); assert.ok(await changes() > 0);
 await page.click('#x-close'); await page.click('#survey-back');
 assert.ok(await page.isVisible('#bk-banner'));
 await page.screenshot({ path: '/tmp/shots3/1-home.png' });
-await page.click('#bk-share'); await page.waitForTimeout(100);
+await page.click('#bk-card summary'); await page.click('#bk-all'); await page.waitForTimeout(100);
 assert.ok(await changes() > 0); assert.ok(await page.isVisible('#bk-banner'));
 
+await page.evaluate(() => { navigator.canShare = () => false; }); // a browser without a share sheet downloads instead
 const dl = page.waitForEvent('download');
 await page.click('#bk-banner-btn');
 const f = await dl; const file = '/tmp/shots3/backup.json';
@@ -60,7 +61,7 @@ assert.ok(await page.isVisible('#view-survey'));
 await page.click('#survey-menu'); await page.click('#m-setup'); await page.click('#setup-delete'); await page.click('#dlg-ok');
 assert.deepEqual(await pins(), []);
 await page.waitForTimeout(200); await page.reload();
-await page.click('#bk-changes'); await page.click('[data-undo="0"]'); await page.click('#dlg-ok');
+await page.click('#bk-card summary'); await page.click('#bk-changes'); await page.click('[data-undo="0"]'); await page.click('#dlg-ok');
 assert.deepEqual(await pins(), [2]);
 
 // Restore on a clean phone, then again: nothing is doubled.

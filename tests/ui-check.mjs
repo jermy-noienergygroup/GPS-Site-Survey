@@ -26,7 +26,7 @@ await page.screenshot({ path: '/tmp/shots/1-projects.png' });
 // New survey
 await page.click('#btn-new-project');
 await page.fill('#setup-name', 'Ocean Mall exterior');
-await page.fill('#setup-style-input', 'Shoebox head, Wall pack, Flood');
+await page.fill('#setup-style-input', 'Shoebox head'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Wall pack'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Flood'); await page.click('#setup-style-add');
 await page.click('#setup-style-add');
 await page.fill('#setup-lot-input', 'Lot A');
 await page.click('#setup-lot-add');
@@ -100,9 +100,9 @@ await page.selectOption('[data-pi="1"]', spotId);
 const spotPhotos = await page.evaluate(() => window.__gss.cur.pins.find((p) => p.kind === 'photo').photos.map((x) => x.name));
 console.log('linked after pick:', linkedBefore, '| spot photos after manual link:', spotPhotos);
 const dl = page.waitForEvent('download');
-await page.click('[data-dl="kml"]');
+await page.click('#x-files summary'); await page.click('[data-file="kml"]');
 const kml = await dl;
-const exportText = await page.textContent('pre.summary');
+const exportText = await page.textContent('#x-finish');
 
 // Persistence across reload
 await page.reload();

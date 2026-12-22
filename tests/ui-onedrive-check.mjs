@@ -57,7 +57,7 @@ const read = (k) => JSON.parse(drive.get(k).body.toString());
 const addPin = async (page) => { await page.click('#btn-pin'); await page.click('.style-btn >> text=Wall pack'); await page.click('#ps-save'); };
 
 const page = await phone();
-await page.click('#btn-new-project'); await page.fill('#setup-name', '12 Main St'); await page.fill('#setup-style-input', 'Wall pack'); await page.click('#setup-save');
+await page.click('#btn-new-project'); await page.fill('#setup-name', '12 Main St'); await page.fill('#setup-style-input', 'Wall pack'); await page.click('#setup-style-add'); await page.click('#setup-save');
 await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 await addPin(page); await page.click('#survey-back');
 assert.ok(await page.isVisible('#bk-banner'));
@@ -88,14 +88,14 @@ assert.ok(await page.isVisible('#od-banner'));
 await page.click('.project'); await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 await addPin(page); await dot(page, 'auth');
 await page.click('#survey-menu'); await page.click('#m-export');
-await page.click('#x-finish-btn'); assert.ok(!(await page.isVisible('#dialog'))); // no PDF yet
+await page.screenshot({ path: '/tmp/shots4/4-notfinished.png' });
 await page.setInputFiles('#file-pdf-photos', ['tests/fixtures/gps.jpg', 'tests/fixtures/nogps.jpg']); await page.waitForSelector('details.review');
 const pinId = await page.evaluate(() => window.__gss.cur.pins[0].id); await page.click('details.review summary');
 await page.selectOption('[data-pi="0"]', pinId); await page.selectOption('[data-pi="1"]', '');
-await page.click('#x-pdf-build'); await page.waitForSelector('#x-pdf-dl', { timeout: 60000 });
-const dl = page.waitForEvent('download'); await page.click('#x-pdf-dl'); const pdf = readFileSync(await (await dl).path());
-await page.click('#x-finish-btn'); await page.click('#dlg-ok');
-await page.waitForSelector('#x-finish .warn');
+// One tap: makes the PDF and queues everything. Signed out, so it waits on the phone.
+await page.click('#x-finish-btn'); await page.waitForSelector('#x-pdf-send', { timeout: 60000 });
+const dl = page.waitForEvent('download'); await page.click('#x-pdf-send'); const pdf = readFileSync(await (await dl).path());
+await page.waitForSelector('#x-finish .warnbox');
 assert.equal([...drive.keys()].filter((k) => k.startsWith('Completed/')).length, 0);
 await page.click('#x-close'); await page.click('#survey-back'); await page.click('#od-main'); await dot(page, 'ok');
 const done = [...drive.keys()].filter((k) => k.startsWith('Completed/')).sort();
@@ -110,6 +110,12 @@ assert.ok((await page.textContent('.project')).includes('Finished, all files sav
 await page.click('.project'); await page.click('#survey-menu'); await page.click('#m-export'); await page.locator('#x-finish').scrollIntoViewIfNeeded();
 await page.screenshot({ path: '/tmp/shots4/2-finish.png' });
 await page.click('#x-close');
+
+// Later, with the photos no longer loaded, finishing again warns before replacing the PDF that had them.
+await page.reload(); await dot(page, 'ok'); await page.click('.project'); await page.click('#survey-menu'); await page.click('#m-export');
+await page.click('#x-finish-btn'); assert.ok(await page.isVisible('#dialog')); await page.click('#dlg-no');
+assert.ok(drive.get(done.find((k) => k.endsWith('.pdf'))).body.equals(pdf));
+await page.click('#x-close'); await page.click('#survey-back');
 
 // A sign-in from an earlier day asks again while it still works.
 assert.ok(!(await page.evaluate(() => !document.querySelector('#od-banner').hidden)));
