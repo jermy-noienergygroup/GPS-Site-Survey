@@ -116,24 +116,13 @@ const HEAD_WORDS = /\b(?:\d+\s*-?\s*(?:heads?|hd|lamps?|bulbs?)|single|double|tw
 const LAMP_WORDS = /\bLED\b(?:\s*fixtures?\b)?|\bMH\b|\bHPS\b|\bmetal\s*halide\b|\bhigh\s*pressure\s*sodium\b/gi;
 const LED_KIND_WORDS = { 'LED bulb': /\bbulbs?\b/gi, 'LED retrofit': /\bretro\s*-?\s*fit(?:s|ted)?\b/gi };
 
-// What to draw on the card.
-function styleKind(name) {
-  if (/\bpoles?\b|\bpost\s*tops?\b/i.test(name)) return 'pole';
-  if (/\bbollards?\b/i.test(name)) return 'bollard';
-  if (/\bcanopy\b|\bcanopies\b|\bsoffit\b|\bceiling\b/i.test(name)) return 'canopy';
-  if (/\bwall\s*packs?\b/i.test(name)) return 'wall';
-  if (/\bflood\s*(?:lights?)?\b/i.test(name)) return 'flood';
-  if (/\bspot\s*(?:lights?)?\b/i.test(name)) return 'spot';
-  if (/\bwall\b/i.test(name)) return 'wallbox';
-  return 'other';
-}
 const HEIGHT = /\b(\d+(?:\.\d+)?)\s*-?\s*(?:ft\b|feet\b|foot\b|')/i;
 const WATTS = /\b(\d+)\s*-?\s*w(?:atts?)?\b/i;
 const NOTE_WORDS = [[/\bflood\s*(?:lights?)?\b/i, 'Flood'], [/\bspot\s*(?:lights?)?\b/i, 'Spot']]; // add more here
 
 const tidy = (s) => s.replace(/\(\s*\)/g, ' ').replace(/(?:\s*,)+\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,\-/·.]+|[\s,\-/·.]+$/g, '');
 
-// { title, lamp, details[] } plus the parts for the drawing: "38ft Round Pole 2 Head LED" -> Round Pole / LED / 2 heads, 38ft
+// { title, lamp, details[] } plus the same details as separate parts: "38ft Round Pole 2 Head LED" -> Round Pole / LED / 2 heads, 38ft
 export function styleCard(style) {
   let t = style.name;
   const take = (re, label) => {
@@ -152,7 +141,7 @@ export function styleCard(style) {
   let title = tidy(t);
   if (!/[a-z]/i.test(title)) { title = beforeNotes; notes = []; } // the note is the only name it has
   const parts = {
-    kind: styleKind(style.name), postTop: /\bpost\s*tops?\b/i.test(style.name), heads: style.heads || 1,
+    heads: style.heads || 1,
     height: height.length ? parseFloat(height[0]) : null, watts: watts[0] || '', notes,
   };
   if (!/[a-z]/i.test(title)) return { ...parts, title: style.name, lamp: style.lamp || '', details: [], watts: '', notes: [] };

@@ -1,6 +1,6 @@
 // Run with: TZ=America/New_York node tests/test-logic.mjs
 import assert from 'node:assert/strict';
-import { poleUnits } from '../js/cards.js';
+import { cardInner, heightShade } from '../js/cards.js';
 import { readFileSync } from 'node:fs';
 import {
   newProject, addStyle, summaryText, toCSV, toKML, matchPhotos, readExif, tally, distanceM, buildReport,
@@ -279,16 +279,19 @@ test('a survey from before the split is sorted out once, by name, and later choi
   assert.equal(q.styles[1].lamp, 'LED');
 });
 test('cards from a real survey', () => {
-  const card = (name) => { const c = styleCard({ name, ...guessStyleMeta(name) }); return [c.title, c.lamp, ...c.details, c.kind].join(' | '); };
-  assert.equal(card('15ft square pole LED bulb post top 1 head'), 'Square pole post top | LED bulb | 15ft | pole');
-  assert.equal(card('30ft square pole 2 head LED retrofit'), 'Square pole | LED retrofit | 2 heads | 30ft | pole');
-  assert.equal(card('LED Wallpacks'), 'Wallpacks | LED | wall');
-  assert.equal(card('Shoebox LED bulb wall mount'), 'Shoebox wall mount | LED bulb | wallbox');
-  assert.equal(card('Knuckle Flood'), 'Knuckle |  | Flood | flood');
-  assert.equal(card('Pole, square, 30ft, LED, 2 head'), 'Pole, square | LED | 2 heads | 30ft | pole');
+  const card = (name) => { const c = styleCard({ name, ...guessStyleMeta(name) }); return [c.title, c.lamp, ...c.details].join(' | '); };
+  assert.equal(card('15ft square pole LED bulb post top 1 head'), 'Square pole post top | LED bulb | 15ft');
+  assert.equal(card('30ft square pole 2 head LED retrofit'), 'Square pole | LED retrofit | 2 heads | 30ft');
+  assert.equal(card('LED Wallpacks'), 'Wallpacks | LED');
+  assert.equal(card('Shoebox LED bulb wall mount'), 'Shoebox wall mount | LED bulb');
+  assert.equal(card('Knuckle Flood'), 'Knuckle |  | Flood');
+  assert.equal(card('Pole, square, 30ft, LED, 2 head'), 'Pole, square | LED | 2 heads | 30ft');
 });
-test('a 30ft pole is drawn twice as tall as a 15ft one', () => {
-  assert.equal(poleUnits(30), poleUnits(15) * 2);
+test('cards keep one order and one color per height', () => {
+  const text = (n) => cardInner(styleCard({ name: n, ...guessStyleMeta(n) })).replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
+  assert.deepEqual(text('2 head 400W MH flood on 30ft round pole'), ['MH', 'On round pole', '30ft', '2 heads', '400W', 'Flood']);
+  assert.deepEqual(text('Wall pack'), ['Bulb not set', 'Wall pack']);
+  assert.deepEqual([12, 15, 20, 25, 30, 38].map(heightShade), [0, 1, 2, 3, 4, 4]);
 });
 
 console.log(`\n${passed} tests passed`);

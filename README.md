@@ -13,7 +13,7 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
    - When GPS is weak (worse than ±40ft), there is also a *Save and place it on the map* button.
    - Tap a style to select it; tap it again to unselect.
    - − / + counts **heads** when the style name has the word "pole", and **pieces** for everything else. The other number is under More details, for the rare spot that needs it.
-   - Cards show what the fixture is, a drawing (poles are to scale, with their heads) and labels: lamp type in its own colour, usual heads (2 or more), height, wattage, then flood or spot. Only the card is shortened; lists and exports keep the full name. The words are listed at `styleCard` in `js/logic.js`.
+   - Every card has the same layout on every job: a colored strip with the lamp type, the fixture's name, then height, heads (2 or more), wattage, and flood or spot. Each lamp type has its own color, and heights go from light to dark at 15, 20, 25 and 30ft. Only the card is shortened; lists and exports keep the full name. The look is in `js/cards.js`, the words in `styleCard` in `js/logic.js`.
    - **📷 Photo spot** marks a place for notes and photos only (a lot overview, a sign). It shows as a blue camera tile, is left out of pin counts and totals, and gets its own "Photo spots" section.
    - **+ New style** adds a style to this survey for all later pins.
    - **📷 Photo taken** sits beside More details, one tap on any pin.
@@ -61,7 +61,7 @@ The app works with no signal once it has been opened online once. Map tiles you 
 | `js/pdf.js` | Map PDF: stitches map tiles onto a canvas, draws pins/lots/legend, adds summary pages |
 | `js/vendor/pdf-lib.esm.min.js` | [pdf-lib](https://pdf-lib.js.org) 1.17.1 (MIT), bundled so PDFs work offline |
 | `js/logic.js` | Counts, summary text, CSV, KML, photo matching, EXIF reader (no browser code; tested) |
-| `js/cards.js` | The drawings and labels on the style cards |
+| `js/cards.js` | The layout of the style cards |
 | `js/backup.js` | Backup file, add-only restore, change history and undo (no browser code; tested) |
 | `js/history.js` | On-phone storage for recent changes and files waiting for OneDrive |
 | `js/onedrive.js`, `js/config.js` | OneDrive sign-in and saving; its settings |

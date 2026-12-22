@@ -53,10 +53,21 @@ await page.click('#move-cancel'); assert.ok(await page.isVisible('#btn-pin')); a
 await page.click('[data-move]'); await page.click('#move-done'); assert.deepEqual(await pos(), [40.0801, -74.2101, true]);
 await page.click('[data-edit]'); assert.ok(await page.isVisible('#sheet')); await page.click('#ps-cancel');
 
-// Real style names, all on one screen.
-await page.evaluate(() => window.__gss.addStyles(['30ft square pole 2 head LED retrofit', '30ft square pole LED bulb post top 1 head', '15ft square pole LED bulb post top 1 head', 'LED Wallpacks', 'Shoebox LED bulb wall mount', 'Knuckle Flood MH']));
-await page.click('#btn-pin'); await page.setViewportSize({ width: 390, height: 1300 }); await page.waitForTimeout(100);
-await page.screenshot({ path: '/tmp/shots5/7-real.png' }); await page.setViewportSize({ width: 390, height: 844 }); await page.click('#ps-cancel');
+// Three kinds of job, to look at: mixed, many heights, many lamp types.
+const JOBS = { mixed: ['30ft square pole 2 head LED retrofit', '30ft square pole LED bulb post top 1 head', '15ft square pole LED bulb post top 1 head', 'LED Wallpacks', 'Knuckle flood LED', 'Shoebox LED bulb wall mount', 'Wallpack LED Bulb', 'Knuckle Flood MH'],
+  heights: ['15ft square pole MH', '20ft square pole MH', '25ft square pole MH', '30ft square pole MH', '30ft square pole 2 head MH', '38ft square pole 4 head MH'],
+  lamps: ['25ft round pole LED', '25ft round pole LED bulb', '25ft round pole LED retrofit', '25ft round pole MH', '25ft round pole HPS', 'Wall pack LED', 'Wall pack HPS'] };
+await page.setViewportSize({ width: 390, height: 1000 });
+for (const [k, names] of Object.entries(JOBS)) {
+  await page.evaluate((n) => { const c = window.__gss.cur; c.__styles = c.__styles || c.styles; c.styles = []; window.__gss.addStyles(n); }, names);
+  await page.click('#btn-pin'); await page.waitForTimeout(100);
+  assert.equal(await page.locator('.sc-lamp').count(), names.length);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.style-btn[data-s]')].filter((b) => b.scrollWidth > b.clientWidth + 1).length), 0); // nothing cut off
+  await page.locator('#ps-grid').screenshot({ path: `/tmp/shots5/job-${k}.png` });
+  await page.click('#ps-cancel');
+}
+await page.evaluate(() => { const c = window.__gss.cur; c.styles = c.__styles; delete c.__styles; });
+await page.setViewportSize({ width: 390, height: 844 });
 await page.click('#survey-menu'); await page.click('#m-setup'); await page.fill('#setup-style-input', 'Bollard, black, 3ft'); await page.click('#setup-style-add');
 assert.equal(await page.locator('.sr-name >> text=Bollard, black, 3ft').count(), 1); await page.click('#setup-back');
 

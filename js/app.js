@@ -4,7 +4,7 @@ import {
   clampHeads, oddText, plural, assignPhotos, isPhotoSpot, fixturePins,
   styleCards, countsHeads, itemHeads, needsHeadTotal,
 } from './logic.js';
-import { cardInner, tagsHtml, lampButtons } from './cards.js';
+import { cardInner, lampTag, lampButtons } from './cards.js';
 import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
 import { addEntry, listEntries } from './history.js';
 import * as od from './onedrive.js';
@@ -868,7 +868,7 @@ function renderStylePicker() {
   $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => {
     const other = isPole(it) ? (it.q > 1 ? `${it.q}pcs` : '') : (itemHeads(cur, it) > 1 ? `${plural(itemHeads(cur, it), 'head')} each` : '');
     const c = card(it);
-    const tags = tagsHtml({ ...c, heads: 1, watts: '', notes: [] }) + (other ? `<i class="tag">${other}</i>` : '');
+    const tags = lampTag(c.lamp) + (other ? `<i class="tag">${other}</i>` : '');
     return `<div class="picked-row"><span class="name">${c.height ? `${c.height}ft ` : ''}${esc(c.title)}${tags ? `<span class="sc-tags">${tags}</span>` : ''}</span>${isPole(it) ? stepper(it, 'h', 1) : stepper(it, 'q', 1)}</div>`;
   }).join('')
     : spot ? '<p class="muted small center">Photo spot: add a note under More details if you like. Photos get linked when you export.</p>'
