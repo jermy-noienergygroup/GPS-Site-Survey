@@ -220,3 +220,14 @@ details.review summary { font-weight: 600; padding: 6px 0; }
 .picked-row .name small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
 .picked-row .qty { min-width: 64px; }
 .step:disabled { opacity: .35; }
+
+/* Photo check beside More details. It stays put when the details open below, full width. */
+.more-wrap { position: relative; margin-top: 14px; }
+.more-wrap details.more { margin-top: 0; }
+.more-wrap details.more summary { margin-right: calc(50% + 5px); min-height: 48px; }
+.more-wrap details.more:not([open]) { margin-right: calc(50% + 5px); }
+.more-wrap details.more:not([open]) summary { margin-right: 0; }
+.photo-check { position: absolute; z-index: 1; right: 0; top: 0; width: calc(50% - 5px); min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; font-weight: 600; }
+.photo-check input { width: 22px; height: 22px; accent-color: var(--blue); }
+.photo-check:has(input:checked) { border-color: var(--blue); background: #e8f3fb; }

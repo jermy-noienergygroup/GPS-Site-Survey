@@ -15,7 +15,8 @@ Live at: https://jermy-noienergygroup.github.io/GPS-Site-Survey/
    - Cards show what the fixture is, with the details underneath: lamp type, usual heads (2 or more), height, wattage, then flood or spot. Only the card is shortened; lists and exports keep the full name. The words are listed at `styleCard` in `js/logic.js`.
    - **📷 Photo spot** marks a place for notes and photos only (a lot overview, a sign). It shows as a blue camera tile, is left out of pin counts and totals, and gets its own "Photo spots" section.
    - **+ New style** adds a style to this survey for all later pins.
-   - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition, a "took a photo" check and notes. Recent wattages and heights show as one-tap chips.
+   - **📷 Photo taken** sits beside More details, one tap on any pin.
+   - **More details** (collapsed) has wattage, height, **heads with a different lamp** (e.g. 1 MH head on an LED pole), condition and notes. Recent wattages and heights show as one-tap chips.
 5. Tap a pin on the map → **Edit** to change it, move it on the map, re-pin it where you stand, or delete it.
 6. **☰ menu**:
    - **List and totals**: pcs-first counts by lot and overall, plus every pin.

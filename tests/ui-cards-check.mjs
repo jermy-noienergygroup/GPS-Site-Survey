@@ -27,8 +27,10 @@ await page.click(pole); assert.equal(await page.textContent('.picked .qty'), '2 
 await page.click(pole); assert.equal(await page.locator('.picked-row').count(), 0); // second tap unselects
 assert.ok(await page.isDisabled('#ps-save'));
 await page.click(pole); await page.click('#ps-picked [data-step$="|h|1"]');
+await page.check('#ps-photo'); // reachable without opening More details
 await page.screenshot({ path: '/tmp/shots5/1-pole.png' });
 await page.click('#ps-save'); assert.deepEqual(await last(), [{ q: 1, h: 3 }]);
+assert.equal(await page.evaluate(() => window.__gss.cur.pins[0].photoFlag), true);
 
 await page.click('#btn-pin'); await page.click(pole);
 await page.click('#ps-picked [data-step$="|h|-1"]'); assert.ok(await page.isDisabled('#ps-picked [data-step$="|h|-1"]')); // never below 1

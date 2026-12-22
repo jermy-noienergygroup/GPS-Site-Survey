@@ -722,7 +722,9 @@ function openPinSheet(pin) {
       ${lowAcc && isNew ? `<p class="small" style="color:var(--red);margin-top:0">Low accuracy (±${accFt} ft). You can move this pin on the map afterward.</p>` : ''}
       <div id="ps-grid" class="style-grid"></div>
       <div id="ps-picked" class="picked"></div>
-      <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || draft.photoFlag || (draft.odd && draft.odd.q) ? 'open' : ''}>
+      <div class="more-wrap">
+      <label class="photo-check"><input type="checkbox" id="ps-photo" ${draft.photoFlag ? 'checked' : ''}> 📷 Photo taken</label>
+      <details class="more" id="ps-more" ${draft.watt || draft.height || draft.cond || draft.notes || (draft.odd && draft.odd.q) ? 'open' : ''}>
         <summary>More details</summary>
         <div class="inner">
           <div class="fixture-only" id="ps-other"></div>
@@ -742,7 +744,6 @@ function openPinSheet(pin) {
           <div class="field fixture-only">Condition
             <div class="seg" id="ps-cond">${['Working', 'Out', 'Damaged'].map((c) => `<button data-c="${c}" class="${draft.cond === c ? 'on' : ''}">${c}</button>`).join('')}</div>
           </div>
-          <label class="toggle"><input type="checkbox" id="ps-photo" ${draft.photoFlag ? 'checked' : ''}> 📷 I took a photo here</label>
           <label class="field">Notes
             <textarea id="ps-notes" rows="3" placeholder="Anything else (use the keyboard mic to dictate)">${esc(draft.notes)}</textarea>
           </label>
@@ -751,6 +752,7 @@ function openPinSheet(pin) {
           <button class="btn danger" id="ps-del" style="margin-top:8px">Delete pin</button>`}
         </div>
       </details>
+      </div>
     </div>
     <div class="sheet-foot"><button class="btn" id="ps-cancel">Cancel</button><button class="btn primary" id="ps-save">Save</button></div>`);
   renderStylePicker();
