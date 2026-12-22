@@ -258,7 +258,10 @@ function renderCloud() {
   const on = od.connected();
   document.querySelectorAll('.od-dot').forEach((d) => { d.hidden = !on; d.className = `od-dot ${status}`; });
   $('#od-card').hidden = false;
-  $('#od-text').textContent = on ? (CLOUD[status] || '') + (status === 'error' ? ` (${error})` : '') : 'Keep every survey saved to your work OneDrive, automatically.';
+  $('#od-banner').hidden = !on || (status !== 'auth' && od.signedInToday());
+  $('#od-banner-text').textContent = status === 'auth' ? 'Your sign-in ran out. New changes wait on this phone until you sign in.'
+    : 'Yesterday\'s sign-in can run out during the day. Sign in now, before you\'re on site.';
+  $('#od-text').textContent = on ? (status === 'auth' && od.allSaved() ? 'Everything so far is saved. Sign in again so new changes save too.' : CLOUD[status] || '') + (status === 'error' ? ` (${error})` : '') : 'Keep every survey saved to your work OneDrive, automatically.';
   $('#od-main').textContent = !on ? 'Sign in with Microsoft' : status === 'auth' ? 'Sign in again' : 'Save now';
   $('#od-main').hidden = on && status === 'ok';
   $('#od-open').hidden = !on;
@@ -266,6 +269,7 @@ function renderCloud() {
   $('#od-email').textContent = od.email();
   if (!$('#view-projects').hidden) renderProjects();
 }
+$('#od-banner-btn').onclick = () => od.signIn();
 $('#od-main').onclick = () => (!od.connected() || od.state().status === 'auth' ? od.signIn() : od.saveNow());
 document.querySelectorAll('.od-dot').forEach((d) => {
   d.onclick = async () => {
@@ -312,13 +316,30 @@ $('#od-open').onclick = async () => {
 async function finishSurvey() {
   if (!readyPdf || readyPdf.stamp !== pdfStamp()) { toast('Create the map PDF first, so you can check it'); return; }
   const files = [readyPdf.f, ...['txt', 'kml', 'csv', 'json'].map(fileFor)];
-  if (!(await confirmBox(`Finish "${cur.name}"? The PDF you just made and all the other exports are saved to OneDrive. You can still edit the survey later.`, 'Finish'))) return;
+  const photos = pdfPhotos.projectId === cur.id ? pdfPhotos.list : []; // the same ones the PDF was made with
+  if (!(await confirmBox(`Finish "${cur.name}"? The PDF you just made, ${photos.length ? `its ${plural(photos.length, 'photo')}` : 'no photos (none were chosen)'} and all the other exports are saved to OneDrive. You can still edit the survey later.`, 'Finish'))) return;
+  try { files.push(...await photoFiles(photos)); } catch { toast('A photo could not be read. Choose the photos again, then create the PDF.', 5000); return; }
   try { await od.finishSurvey(cur, surveyFileName(cur), files); } catch { toast('Could not keep the files on this phone. Free some space and try again.', 5000); return; }
   save();
   openExport();
   toast('Saving the finished files…');
   await od.saveNow();
   if (cur && $('#x-finish')) openExport();
+}
+// Full-size photos, named by the pin they belong to.
+async function photoFiles(photos) {
+  const used = new Set();
+  const out = [];
+  for (const m of photos) {
+    const pin = m.pinId && cur.pins.find((p) => p.id === m.pinId);
+    const label = pin ? `${isPhotoSpot(pin) ? 'Photo spot' : 'Pin'} ${pin.n}` : 'Not linked';
+    const [, base, ext] = m.name.replace(/["*:<>?/\\|#%]/g, '_').match(/^(.*?)(\.[^.]*)?$/);
+    let name = `${label} - ${base}${ext || ''}`;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${label} - ${base} (${n})${ext || ''}`;
+    used.add(name.toLowerCase());
+    out.push({ name: `Photos/${name}`, type: m.file.type || 'image/jpeg', bytes: await m.file.arrayBuffer() });
+  }
+  return out;
 }
 const surveyFileName = (p) => `${safeFileName(p.name)} ${p.id.slice(-6)}`;
 
@@ -1075,7 +1096,7 @@ function openExport() {
           ${pdfPhotos.list.length ? '<button class="btn" id="x-photos-clear">No photos</button>' : ''}</div>
           ${photoReviewHtml()}</div>
         ${pdfReadyHtml(shareOk)}</div>
-      ${od.connected() ? `<div class="list-block" id="x-finish"><b>Finish survey</b><div class="muted small">Saves this PDF and every export below to OneDrive, in Completed</div>
+      ${od.connected() ? `<div class="list-block" id="x-finish"><b>Finish survey</b><div class="muted small">Saves this PDF, its photos and every export below to OneDrive, in Completed</div>
         ${od.recordOf(cur.id).finishedU ? cloudLine(cur) : ''}
         <div class="row"><button class="btn primary" id="x-finish-btn" style="flex:1">${od.recordOf(cur.id).finishedU ? 'Finish again' : 'Finish and save'}</button></div></div>` : ''}
       <div class="row" style="margin-bottom:12px"><button class="btn primary" id="x-copy" style="flex:1">Copy summary</button>

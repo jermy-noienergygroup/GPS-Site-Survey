@@ -1,6 +1,6 @@
 // OneDrive: sign-in and saving. Two jobs only:
 //   Current surveys/<survey> <id>.json    one file per survey, always its current state
-//   Completed/<survey> <id>/...           the map PDF and every export, saved when a survey is finished
+//   Completed/<survey> <id>/...           the map PDF, its photos and every export, saved when a survey is finished
 // Both live in the app's own folder (OneDrive > Apps), the only place its permission reaches.
 // The phone's copy stays the master: anything not yet uploaded waits there.
 import { ONEDRIVE } from './config.js';
@@ -9,7 +9,7 @@ import { outboxAll, outboxPut, outboxDelete } from './history.js';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const LOGIN = `https://login.microsoftonline.com/${ONEDRIVE.tenant}/oauth2/v2.0`;
 const SCOPE = 'openid profile offline_access Files.ReadWrite.AppFolder';
-const K_AUTH = 'gss.od.auth'; // { refresh, email }
+const K_AUTH = 'gss.od.auth'; // { refresh, email, at (when you last signed in) }
 const K_LOGIN = 'gss.od.login'; // sign-in in progress: { state, verifier }
 const K_STATE = 'gss.od.state'; // { surveyId: { u, path, cTag, size, at, finishedU, finishedAt } }
 
@@ -19,6 +19,8 @@ const set = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 export const configured = () => !!ONEDRIVE.clientId;
 export const connected = () => configured() && !!get(K_AUTH);
 export const email = () => (get(K_AUTH) || {}).email || '';
+// Sign-ins last 24 hours, so one from an earlier day can run out in the middle of a survey.
+export const signedInToday = () => new Date((get(K_AUTH) || {}).at || 0).toDateString() === new Date().toDateString();
 
 let deps = null; // { projects(), build(project) -> { name, text }, saved(project, updated), changed() }
 let status = 'off'; // off | ok | wait | offline | auth | error
@@ -57,6 +59,7 @@ async function tokenRequest(params) {
   if (!r.ok) throw new AuthError(j.error_description || j.error || 'Sign-in failed');
   access = { token: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000 };
   const auth = get(K_AUTH) || {};
+  if (params.grant_type === 'authorization_code') auth.at = Date.now();
   if (j.refresh_token) auth.refresh = j.refresh_token;
   if (j.id_token) {
     try { auth.email = JSON.parse(atob(j.id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).preferred_username || auth.email; } catch { /* name only */ }
@@ -123,6 +126,7 @@ function record(id, change) {
   set(K_STATE, all);
 }
 export const recordOf = (id) => records()[id] || {};
+export const allSaved = () => !waiting().length;
 export const isSaved = (p) => recordOf(p.id).u === p.updated;
 const waiting = () => { const all = records(); return deps.projects().filter((p) => (all[p.id] || {}).u !== p.updated); };
 export async function pendingFiles(id) {
@@ -168,6 +172,12 @@ export function saveNow() {
 async function run() {
   clearTimeout(timer);
   try {
+    if (!waiting().length && !(await pendingFiles())) {
+      // Nothing to save. Still check the sign-in, so an expired one shows now and not after the first pin.
+      try { await token(); } catch (e) { if (e instanceof AuthError) throw e; }
+      if (connected()) setStatus('ok');
+      return;
+    }
     for (const p of waiting()) { if (status !== 'wait') setStatus('wait'); await saveSurvey(p); }
     for (const f of await outboxAll()) {
       if (status !== 'wait') setStatus('wait');

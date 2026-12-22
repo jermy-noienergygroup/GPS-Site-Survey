@@ -83,11 +83,15 @@ assert.equal(read(current()[0]).projects[0].pins.length, 3);
 await page.click('.project'); await page.click('#survey-menu'); await page.click('#m-list'); await page.click('.pin-row >> text=#1');
 await page.click('#ps-more summary'); await page.click('#ps-del'); await page.click('#dlg-ok'); await dot(page, 'ok');
 assert.ok(read(current()[0]).recentChanges[0].includes('Deleted pin #1'));
-refreshOk = false; await page.reload(); await dot(page, 'ok'); // nothing to save, so still green
+refreshOk = false; await page.reload(); await dot(page, 'auth'); // shows on opening, before anything needs saving
+assert.ok(await page.isVisible('#od-banner'));
 await page.click('.project'); await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 await addPin(page); await dot(page, 'auth');
 await page.click('#survey-menu'); await page.click('#m-export');
 await page.click('#x-finish-btn'); assert.ok(!(await page.isVisible('#dialog'))); // no PDF yet
+await page.setInputFiles('#file-pdf-photos', ['tests/fixtures/gps.jpg', 'tests/fixtures/nogps.jpg']); await page.waitForSelector('details.review');
+const pinId = await page.evaluate(() => window.__gss.cur.pins[0].id); await page.click('details.review summary');
+await page.selectOption('[data-pi="0"]', pinId); await page.selectOption('[data-pi="1"]', '');
 await page.click('#x-pdf-build'); await page.waitForSelector('#x-pdf-dl', { timeout: 60000 });
 const dl = page.waitForEvent('download'); await page.click('#x-pdf-dl'); const pdf = readFileSync(await (await dl).path());
 await page.click('#x-finish-btn'); await page.click('#dlg-ok');
@@ -96,12 +100,24 @@ assert.equal([...drive.keys()].filter((k) => k.startsWith('Completed/')).length,
 await page.click('#x-close'); await page.click('#survey-back'); await page.click('#od-main'); await dot(page, 'ok');
 const done = [...drive.keys()].filter((k) => k.startsWith('Completed/')).sort();
 console.log(done.join('\n'));
-assert.equal(done.length, 5);
+assert.equal(done.length, 7);
+const photos = done.filter((k) => k.includes('/Photos/'));
+assert.ok(photos.some((k) => /\/Pin \d+ - /.test(k)) && photos.some((k) => k.includes('/Not linked - ')));
+const originals = ['gps', 'nogps'].map((n) => readFileSync(new URL(`./fixtures/${n}.jpg`, import.meta.url)));
+assert.ok(photos.every((k) => originals.some((o) => o.equals(drive.get(k).body))), 'photos are the untouched originals');
 assert.ok(drive.get(done.find((k) => k.endsWith('.pdf'))).body.equals(pdf), 'finished PDF is identical to the exported one');
 assert.ok((await page.textContent('.project')).includes('Finished, all files saved'));
 await page.click('.project'); await page.click('#survey-menu'); await page.click('#m-export'); await page.locator('#x-finish').scrollIntoViewIfNeeded();
 await page.screenshot({ path: '/tmp/shots4/2-finish.png' });
 await page.click('#x-close');
+
+// A sign-in from an earlier day asks again while it still works.
+assert.ok(!(await page.evaluate(() => !document.querySelector('#od-banner').hidden)));
+await page.evaluate(() => { const a = JSON.parse(localStorage.getItem('gss.od.auth')); a.at -= 864e5; localStorage.setItem('gss.od.auth', JSON.stringify(a)); });
+await page.reload(); await dot(page, "ok"); assert.ok(await page.isVisible('#od-banner'));
+await page.screenshot({ path: '/tmp/shots4/3-signin.png' });
+await page.click('#od-banner-btn'); await dot(page, 'ok'); assert.ok(!(await page.isVisible('#od-banner')));
+await page.click('.project'); await page.waitForFunction(() => !document.querySelector('#btn-pin').disabled);
 
 // Renaming moves the file rather than leaving two.
 await page.click('#survey-menu'); await page.click('#m-setup'); await page.fill('#setup-name', '14 Main St'); await page.click('#setup-save'); await dot(page, 'wait'); await dot(page, 'ok');

@@ -34,9 +34,9 @@ Surveys are saved in the phone's browser storage. The ☰ button shows an amber 
 Hidden until `clientId` is filled in in `js/config.js`. Once you sign in with a work account, the app does two things in its own OneDrive folder (Apps):
 
 - **Current surveys:** one file per survey, always its current state. Readable at the top (counts, pins, short change list), with everything needed to carry on underneath. Saved a few seconds after each change. A green dot means everything is saved; *Open from OneDrive* brings a survey back on any phone. Deleting a survey from the phone leaves its file.
-- **Completed:** Export → *Finish survey* saves the exact PDF you just made plus the summary, KML, CSV and backup file. You can keep editing and finish again.
+- **Completed:** Export → *Finish survey* saves the exact PDF you just made, the full-size photos chosen for it (named by pin, in a Photos folder), and the summary, KML, CSV and backup file. You can keep editing and finish again.
 
-With no signal, changes and finished files wait on the phone. Microsoft ends browser sign-ins after 24 hours, so expect a tap to sign in again. A file that another phone saved is never written over: the second phone continues in its own file.
+With no signal, changes and finished files wait on the phone. Microsoft ends browser sign-ins after 24 hours, so the first screen asks you to sign in once a day, before the old sign-in runs out. A file that another phone saved is never written over: the second phone continues in its own file.
 
 **Entra app registration** (once):
 
