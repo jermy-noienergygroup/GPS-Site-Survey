@@ -96,7 +96,8 @@
       <button class="od-dot" aria-label="OneDrive status" hidden><i></i></button>
       <button class="icon-btn" id="survey-menu" aria-label="Menu">☰</button>
     </header>
-    <div id="map"></div>
+    <div class="map-box"><div id="map"></div>
+      <div id="crosshair" hidden><i></i><b id="cross-n"></b></div></div>
     <div class="status">
       <span id="gps-status" class="gps bad">Waiting for GPS…</span>
       <button id="lot-chip" class="chip lot"></button>
@@ -109,7 +110,7 @@
       </button>
     </div>
     <div id="move-bar" class="move-bar" hidden>
-      <span>Drag the pin to the right spot</span>
+      <span>Slide the map until the crosshair is on the right spot</span>
       <button id="move-cancel" class="btn">Cancel</button>
       <button id="move-done" class="btn primary">Done</button>
     </div>

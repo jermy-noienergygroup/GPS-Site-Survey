@@ -2,7 +2,7 @@ import {
   newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
   clampHeads, oddText, plural, LAMPS, assignPhotos, isPhotoSpot, fixturePins,
-  styleCards, countsHeads, itemHeads,
+  styleCards, countsHeads, itemHeads, needsHeadTotal,
 } from './logic.js';
 import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
 import { addEntry, listEntries } from './history.js';
@@ -620,7 +620,7 @@ function pinIcon(pin) {
 function popupHtml(pin) {
   const heads = pinHeads(cur, pin);
   return `<b>#${pin.n}</b> · ${esc(pin.lot)}<br>${isPhotoSpot(pin) ? '📷 Photo spot' : esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
-    `${heads !== pinQty(pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
+    `${needsHeadTotal(cur, pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
     `${pin.watt ? `<br>${esc(pin.watt)}` : ''}${pin.height ? `<br>Height ${esc(pin.height)}` : ''}` +
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
     `${pin.photos && pin.photos.length ? `<br>📷 ${pin.photos.map((p) => esc(p.name)).join(', ')}` : pin.photoFlag ? '<br>📷 photo taken' : ''}` +
@@ -633,6 +633,7 @@ function drawPins() {
   if (map) {
     pinLayer.clearLayers();
     for (const pin of cur.pins) {
+      if (pin.id === moving) continue; // it is under the crosshair
       L.marker([pin.lat, pin.lng], { icon: pinIcon(pin) }).bindPopup(popupHtml(pin)).addTo(pinLayer);
     }
   }
@@ -659,6 +660,7 @@ function openSurvey(id) {
   updateGpsUi();
 }
 $('#survey-back').onclick = () => {
+  endMove(false);
   closeSheet();
   if (od.connected()) od.saveNow();
   else if (cur && cur.changesSinceBackup > 0 && cur.pins.length) toast(`Reminder: ${plural(cur.changesSinceBackup, 'change')} not backed up yet (☰ → Export and backup)`, 4000);
@@ -721,7 +723,7 @@ function openPinSheet(pin) {
     <div class="sheet-head"><h2>${title}<span class="sub">${esc(draft.lot)} · ±${accFt} ft${draft.moved ? ' (moved by hand)' : ''}</span></h2>
       ${isNew ? '' : '<button class="btn" id="ps-lot">Lot</button>'}</div>
     <div class="scroll pad">
-      ${lowAcc && isNew ? `<p class="small" style="color:var(--red);margin-top:0">Low accuracy (±${accFt} ft). You can move this pin on the map afterward.</p>` : ''}
+      ${lowAcc && isNew ? `<p class="small" style="color:var(--red);margin-top:0">Low accuracy (±${accFt} ft). </p><button class="btn" id="ps-place" style="width:100%;margin-bottom:12px" disabled>Save and place it on the map</button>` : ''}
       <div id="ps-grid" class="style-grid"></div>
       <div id="ps-picked" class="picked"></div>
       <div class="more-wrap">
@@ -794,6 +796,7 @@ function openPinSheet(pin) {
     closeSheet();
   };
   $('#ps-save').onclick = () => savePin(isNew);
+  if ($('#ps-place')) $('#ps-place').onclick = () => { savePin(true, true); startMove(draft.id); };
   if (!isNew) {
     $('#ps-del').onclick = async () => {
       if (!(await confirmBox(`Delete pin #${draft.n}?`, 'Delete', true))) return;
@@ -906,8 +909,7 @@ function itemsChanged() {
 }
 
 function updateSaveBtn() {
-  const b = $('#ps-save');
-  if (b) b.disabled = draft.kind !== 'photo' && !draft.items.length && !draft.notes.trim();
+  for (const b of [$('#ps-save'), $('#ps-place')]) if (b) b.disabled = draft.kind !== 'photo' && !draft.items.length && !draft.notes.trim();
 }
 
 function savePin(isNew, keepOpen = false) {
@@ -932,7 +934,8 @@ function savePin(isNew, keepOpen = false) {
 }
 
 // ---------------- Move a pin ----------------
-let moving = null; // {id, marker}
+// The pin stays under a crosshair in the middle of the map and the map slides beneath it, so a finger never covers the spot.
+let moving = null; // id of the pin being moved
 function startMove(id) {
   closeSheet();
   if (moving) endMove(false); // only one pin moves at a time
@@ -940,24 +943,27 @@ function startMove(id) {
   if (!pin) return;
   if (!map) { toast('Map is not loaded, so pins cannot be moved right now'); return; }
   setFollow(false);
-  map.setView([pin.lat, pin.lng], Math.max(map.getZoom(), 20));
-  const m = L.marker([pin.lat, pin.lng], {
-    draggable: true, zIndexOffset: 2000,
-    icon: L.divIcon({ className: '', html: '<div class="drag-pin"></div>', iconSize: [30, 30], iconAnchor: [15, 30] }),
-  }).addTo(map);
-  moving = { id, marker: m };
-  $('#move-bar').hidden = false;
+  moving = id;
+  setMoveMode(true);
+  map.setView([pin.lat, pin.lng], Math.max(map.getZoom(), 20), { animate: false });
+  $('#cross-n').textContent = `#${pin.n}`;
+  drawPins();
+}
+// Zooming keeps the middle of the map still, so it never shifts the chosen spot. The big pin button makes room for the map.
+function setMoveMode(on) {
+  $('#view-survey').classList.toggle('moving', on);
+  $('#move-bar').hidden = !on;
+  $('#crosshair').hidden = !on;
+  for (const k of ['touchZoom', 'doubleClickZoom', 'scrollWheelZoom']) map.options[k] = on ? 'center' : true;
+  map.invalidateSize({ animate: false });
 }
 function endMove(apply) {
   if (!moving) return;
-  if (apply) {
-    const pin = cur.pins.find((p) => p.id === moving.id);
-    const ll = moving.marker.getLatLng();
-    if (pin) { pin.lat = ll.lat; pin.lng = ll.lng; pin.moved = true; touch(); toast(`Pin #${pin.n} moved`); }
-  }
-  map.removeLayer(moving.marker);
+  const pin = cur.pins.find((p) => p.id === moving);
+  const ll = map.getCenter(); // before the map changes size
   moving = null;
-  $('#move-bar').hidden = true;
+  setMoveMode(false);
+  if (apply && pin) { pin.lat = ll.lat; pin.lng = ll.lng; pin.moved = true; touch(); toast(`Pin #${pin.n} moved`); }
   drawPins();
 }
 $('#move-done').onclick = () => endMove(true);
@@ -965,6 +971,7 @@ $('#move-cancel').onclick = () => endMove(false);
 
 // ---------------- Menu ----------------
 $('#survey-menu').onclick = () => {
+  endMove(false);
   openSheet(`<div class="sheet-head"><h2>${esc(cur.name)}</h2><button class="btn" id="m-close">Close</button></div>
     <div class="scroll pad">
       <button class="menu-item" id="m-list">List and totals<small>Counts by lot, every pin, tap to edit</small></button>

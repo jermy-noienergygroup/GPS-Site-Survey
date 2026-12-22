@@ -1,5 +1,5 @@
 (function(){
-  const chain = () => new Proxy(function(){}, { get: (t,k) => k === 'getZoom' ? () => 19 : k === 'getLatLng' ? () => ({lat:40.0801,lng:-74.2101}) : k === 'getContainer' ? () => document.getElementById('map') : k === 'hasLayer' ? () => true : chain, apply: () => chain() });
+  const chain = () => new Proxy(function(){}, { get: (t,k) => k === 'getZoom' ? () => 19 : k === 'getLatLng' || k === 'getCenter' ? () => ({lat:40.0801,lng:-74.2101}) : k === 'getContainer' ? () => document.getElementById('map') : k === 'hasLayer' ? () => true : chain, apply: () => chain() });
   window.L = {
     map: () => chain(), tileLayer: () => chain(), layerGroup: () => chain(), circle: () => chain(),
     marker: () => chain(), divIcon: () => ({}), latLngBounds: () => ({}),

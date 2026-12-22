@@ -237,6 +237,11 @@ function ownHeads(project, it) {
   return !!it.h && !!st && it.h !== st.heads;
 }
 
+// Show a pin's head total? Not when it equals the pieces, or when the item's own text already says it.
+export function needsHeadTotal(project, pin) {
+  return pinHeads(project, pin) !== pinQty(pin) && !(pin.items.length === 1 && pin.items[0].q === 1 && ownHeads(project, pin.items[0]));
+}
+
 // "2pcs, Shoebox. 1pcs, Flood" for one pin.
 export function pinItemsText(project, pin) {
   return pin.items.map((it) => `${it.q}pcs, ${styleName(project, it.s)}${ownHeads(project, it) ? ` (${plural(it.h, 'head')}${it.q > 1 ? ' each' : ''})` : ''}`).join('. ');
@@ -393,7 +398,7 @@ export function spotLine(pin) {
 export function pinDetailLine(project, pin) {
   const parts = [`#${pin.n}`, pinItemsText(project, pin) || '(no fixture)'];
   const h = pinHeads(project, pin);
-  if (h !== pinQty(pin) && !(pin.items.length === 1 && pin.items[0].q === 1 && ownHeads(project, pin.items[0]))) parts.push(plural(h, 'head'));
+  if (needsHeadTotal(project, pin)) parts.push(plural(h, 'head'));
   if (pin.odd && pin.odd.q) parts.push(oddText(project, pin));
   if (pin.watt) parts.push(pin.watt);
   if (pin.height) parts.push(`height ${pin.height}`);

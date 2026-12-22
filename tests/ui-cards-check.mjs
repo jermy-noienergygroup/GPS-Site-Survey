@@ -47,9 +47,20 @@ const pos = () => page.evaluate(() => { const p = window.__gss.cur.pins[0]; retu
 const before = await pos();
 await openPopup(); await page.waitForTimeout(2300); await page.screenshot({ path: '/tmp/shots5/4-popup.png' });
 await page.click('[data-move]'); assert.ok(await page.isVisible('#move-bar')); assert.ok(!(await page.isVisible('#sheet')));
-await page.click('#move-cancel'); assert.deepEqual(await pos(), before);
+assert.ok(await page.isVisible('#crosshair i')); assert.ok(!(await page.isVisible('#btn-pin')));
+await page.screenshot({ path: '/tmp/shots5/5-move.png' });
+await page.click('#move-cancel'); assert.ok(await page.isVisible('#btn-pin')); assert.deepEqual(await pos(), before);
 await page.click('[data-move]'); await page.click('#move-done'); assert.deepEqual(await pos(), [40.0801, -74.2101, true]);
 await page.click('[data-edit]'); assert.ok(await page.isVisible('#sheet')); await page.click('#ps-cancel');
+
+// Weak GPS: save and go straight to placing it.
+assert.equal(await page.locator('#ps-place').count(), 0);
+await page.evaluate(() => window.__gss.setFix({ lat: 40.08, lng: -74.21, acc: 30 }));
+await page.click('#btn-pin'); assert.ok(await page.isDisabled('#ps-place'));
+await page.click(pole); await page.screenshot({ path: '/tmp/shots5/6-weak.png' });
+await page.click('#ps-place'); await page.click('#move-done');
+assert.equal(await page.evaluate(() => window.__gss.cur.pins.at(-1).moved), true);
+await page.evaluate(() => window.__gss.cur.pins.pop());
 
 await page.click('#survey-menu'); await page.click('#m-list');
 const text = await page.textContent('pre.summary');
