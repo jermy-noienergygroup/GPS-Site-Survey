@@ -2,12 +2,13 @@ import {
   newProject, addStyle, addLot, uid, toFt, pinItemsText, pinQty, pinHeads, summaryText, toCSV, toKML,
   matchPhotos, readExif, fmtTime, safeFileName, styleName, styleById, migrateProject, guessStyleMeta,
   clampHeads, oddText, plural, assignPhotos, isPhotoSpot, fixturePins,
-  styleCards, countsHeads, itemHeads, needsHeadTotal,
+  styleCards, countsHeads, itemHeads, needsHeadTotal, styleUnit, pinUnit,
 } from './logic.js';
 import { cardInner, lampTag, lampButtons } from './cards.js';
 import { buildBackup, readBackup, mergeBackup, needsBackup, diffProjects, undoEntry, localDate, buildCurrentState } from './backup.js';
 import { addEntry, listEntries } from './history.js';
 import * as od from './onedrive.js';
+import { joinName, splitName, checkAddress, hintFor, nearestAddress } from './address-check.js';
 
 const KEY = 'gss.projects.v1';
 const FULL_BACKUP_KEY = 'gss.lastFullBackup';
@@ -85,7 +86,8 @@ function styleDialog() {
     let lamp = '';
     let touched = false;
     d.innerHTML = `<div class="box"><h3>New fixture or pole style</h3>
-      <input type="text" id="dlg-in" placeholder="e.g. 38ft pole 2 Head LED" autocomplete="off">
+      <input type="text" id="dlg-in" placeholder="30ft square pole, 2 head, MH, right angle arm" autocomplete="off">
+      <div class="muted small">Size, heads or bulbs, bulb type, mounting</div>
       <div class="sr-ctrl" style="margin-bottom:12px"><span class="muted small">Usual heads</span>
         <button class="step sm" id="dlg-hm">−</button><b class="hv" id="dlg-h">1</b><button class="step sm" id="dlg-hp">+</button>
         <span class="seg tight" id="dlg-lamp">${lampButtons((l) => `data-l="${l}"`, '')}</span></div>
@@ -380,12 +382,50 @@ function openSetup(project) {
     ? { editing: project, name: project.name, styles: project.styles.map((s) => ({ ...s })), lots: [...project.lots] }
     : { editing: null, name: '', styles: [], lots: [] };
   $('#setup-title').textContent = project ? 'Edit survey' : 'New survey';
-  $('#setup-name').value = setupDraft.name;
+  const parts = splitName(setupDraft.name);
+  $('#setup-name').value = parts.site;
+  $('#setup-address').value = parts.address;
+  addrAsked = parts.address; // an existing address isn't checked again until it changes
+  setAddrHint(null);
   $('#setup-save').textContent = project ? 'Save' : 'Start surveying';
   $('#setup-delete').hidden = !project;
   renderSetupChips();
   show('view-setup');
 }
+
+// ---------------- Address box ----------------
+let addrAsked = '';
+function setAddrHint(h) {
+  const el = $('#addr-hint');
+  el.hidden = !h || !h.text;
+  if (el.hidden) return;
+  el.className = `addr-hint ${h.tone}`;
+  el.innerHTML = `<span>${esc(h.text)}</span>${h.use ? '<button class="btn" id="addr-use">Use this</button>' : ''}`;
+  if (h.use) $('#addr-use').onclick = () => { $('#setup-address').value = h.use; addrAsked = h.use; setAddrHint({ tone: 'ok', text: '✓ Address found' }); };
+}
+$('#setup-address').onchange = async () => {
+  const a = $('#setup-address').value.trim();
+  if (a === addrAsked) return;
+  addrAsked = a;
+  if (a.length < 5) { setAddrHint(null); return; }
+  setAddrHint({ tone: 'none', text: 'Checking the address…' });
+  const c = await checkAddress(a);
+  if (addrAsked === a) setAddrHint(hintFor(c)); // unless it changed while we waited
+};
+$('#setup-address').oninput = () => { if ($('#setup-address').value.trim() !== addrAsked) { addrAsked = ''; setAddrHint(null); } };
+$('#addr-here').onclick = async () => {
+  const b = $('#addr-here');
+  b.disabled = true;
+  setAddrHint({ tone: 'none', text: 'Finding the closest address…' });
+  try {
+    const at = fix && Date.now() - fix.t < 60000 ? fix : await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(
+      (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+    const a = await nearestAddress(at.lat, at.lng);
+    if (a) { $('#setup-address').value = a; addrAsked = a; setAddrHint({ tone: 'warn', text: 'This is the closest address to you. Check the number.' }); }
+    else setAddrHint({ tone: 'warn', text: 'No address found near you. Type it instead.' });
+  } catch { setAddrHint({ tone: 'warn', text: "Couldn't find your address right now. Type it instead." }); }
+  b.disabled = false;
+};
 
 function usedStyleIds(p) {
   return new Set(p ? p.pins.flatMap((x) => x.items.map((i) => i.s)) : []);
@@ -404,7 +444,7 @@ function renderSetupChips() {
       </div>
       ${s.headsGuessed ? '<div class="small warn">Guessed from the name. Check heads and lamp, then save.</div>' : ''}
     </div>`).join('') ||
-    '<span class="muted small">No styles yet. Add the ones you expect, like "2 Head LED pole" or "Wall pack". Heads and lamp type are filled in from the name when possible.</span>';
+    '<span class="muted small">No styles yet. Add the ones you expect. Heads and bulb type are filled in from the name.</span>';
   document.querySelectorAll('[data-hm]').forEach((b) => { b.onclick = () => { const st = setupDraft.styles[+b.dataset.hm]; st.heads = clampHeads(st.heads - 1); renderSetupChips(); }; });
   document.querySelectorAll('[data-hp]').forEach((b) => { b.onclick = () => { const st = setupDraft.styles[+b.dataset.hp]; st.heads = clampHeads(st.heads + 1); renderSetupChips(); }; });
   document.querySelectorAll('[data-lamp]').forEach((b) => {
@@ -464,8 +504,8 @@ $('#setup-save').onclick = () => {
   // Pick up anything typed but not yet added.
   if ($('#setup-style-input').value.trim()) setupAddStyle();
   if ($('#setup-lot-input').value.trim()) setupAddLot();
-  const name = $('#setup-name').value.trim();
-  if (!name) { toast('Give the survey a name'); $('#setup-name').focus(); return; }
+  const name = joinName($('#setup-name').value, $('#setup-address').value);
+  if (!name) { toast('Enter the address, or a name'); $('#setup-address').focus(); return; }
   if (setupDraft.editing) {
     const p = setupDraft.editing;
     p.name = name;
@@ -628,7 +668,7 @@ function pinIcon(pin) {
 function popupHtml(pin) {
   const heads = pinHeads(cur, pin);
   return `<span class="popup-x"></span><b>#${pin.n}</b> · ${esc(pin.lot)}<br>${isPhotoSpot(pin) ? '📷 Photo spot' : esc(pinItemsText(cur, pin)) || '<i>no fixture</i>'}` +
-    `${needsHeadTotal(cur, pin) ? `<br>${plural(heads, 'head')}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
+    `${needsHeadTotal(cur, pin) ? `<br>${plural(heads, pinUnit(cur, pin))}` : ''}${pin.odd && pin.odd.q ? `<br>Mixed: ${esc(oddText(cur, pin))}` : ''}` +
     `${pin.watt ? `<br>${esc(pin.watt)}` : ''}${pin.height ? `<br>Height ${esc(pin.height)}` : ''}` +
     `${pin.cond ? `<br>${esc(pin.cond)}` : ''}${pin.notes ? `<br>${esc(pin.notes)}` : ''}` +
     `${pin.photos && pin.photos.length ? `<br>📷 ${pin.photos.map((p) => esc(p.name)).join(', ')}` : pin.photoFlag ? '<br>📷 photo taken' : ''}` +
@@ -837,7 +877,7 @@ function renderRecent(field, inputSel, boxSel) {
 
 const stepper = (it, unit, min) => {
   const n = unit === 'h' ? itemHeads(cur, it) : it.q;
-  return `<button class="step" data-step="${it.s}|${unit}|-1" aria-label="Fewer" ${n <= min ? 'disabled' : ''}>−</button><span class="qty">${unit === 'h' ? plural(n, 'head') : `${n}pcs`}</span><button class="step" data-step="${it.s}|${unit}|1" aria-label="More">+</button>`;
+  return `<button class="step" data-step="${it.s}|${unit}|-1" aria-label="Fewer" ${n <= min ? 'disabled' : ''}>−</button><span class="qty">${unit === 'h' ? plural(n, styleUnit(styleById(cur, it.s))) : `${n}pcs`}</span><button class="step" data-step="${it.s}|${unit}|1" aria-label="More">+</button>`;
 };
 
 function renderStylePicker() {
@@ -862,11 +902,11 @@ function renderStylePicker() {
     draft.kind = 'fixture';
     if (!draft.items.some((it) => it.s === s.id)) toggleStyle(s.id); else renderStylePicker();
   };
-  const card = (it) => cards.get(it.s) || { title: styleName(cur, it.s), lamp: '', details: [], notes: [], heads: 1 };
+  const card = (it) => cards.get(it.s) || { title: styleName(cur, it.s), lamp: '', details: [], notes: [], mounts: [], heads: 1 };
   const isPole = (it) => countsHeads(styleById(cur, it.s));
   // Main row: heads for a pole, pieces for anything else. The other number shows beside the name when it isn't 1.
   $('#ps-picked').innerHTML = draft.items.length ? draft.items.map((it) => {
-    const other = isPole(it) ? (it.q > 1 ? `${it.q}pcs` : '') : (itemHeads(cur, it) > 1 ? `${plural(itemHeads(cur, it), 'head')} each` : '');
+    const other = isPole(it) ? (it.q > 1 ? `${it.q}pcs` : '') : (itemHeads(cur, it) > 1 ? `${plural(itemHeads(cur, it), styleUnit(styleById(cur, it.s)))} each` : '');
     const c = card(it);
     const tags = lampTag(c.lamp) + (other ? `<i class="tag">${other}</i>` : '');
     return `<div class="picked-row"><span class="name">${c.height ? `${c.height}ft ` : ''}${esc(c.title)}${tags ? `<span class="sc-tags">${tags}</span>` : ''}</span>${isPole(it) ? stepper(it, 'h', 1) : stepper(it, 'q', 1)}</div>`;
@@ -874,7 +914,7 @@ function renderStylePicker() {
     : spot ? '<p class="muted small center">Photo spot: add a note under More details if you like. Photos get linked when you export.</p>'
       : '<p class="muted small center">Tap a style to select it. Tap it again to unselect.</p>';
   // The rarely needed other number, under More details.
-  $('#ps-other').innerHTML = draft.items.map((it) => `<div class="picked-row"><span class="name">${esc(card(it).title)}<small>${isPole(it) ? 'How many at this spot' : 'Heads on each one'}</small></span>${isPole(it) ? stepper(it, 'q', 1) : stepper(it, 'h', 1)}</div>`).join('');
+  $('#ps-other').innerHTML = draft.items.map((it) => `<div class="picked-row"><span class="name">${esc(card(it).title)}<small>${isPole(it) ? 'How many at this spot' : `${styleUnit(styleById(cur, it.s)) === 'bulb' ? 'Bulbs' : 'Heads'} on each one`}</small></span>${isPole(it) ? stepper(it, 'q', 1) : stepper(it, 'h', 1)}</div>`).join('');
   document.querySelectorAll('.fixture-only').forEach((el) => { el.hidden = spot; });
   $('#sheet').querySelectorAll('[data-step]').forEach((b) => {
     b.onclick = () => { const [id, unit, d] = b.dataset.step.split('|'); step(id, unit, +d); };

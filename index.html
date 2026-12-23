@@ -60,17 +60,25 @@
       <h1 id="setup-title">New survey</h1>
     </header>
     <div class="scroll pad">
-      <label class="field">Survey name
-        <input id="setup-name" type="text" placeholder="e.g. Ocean County Mall, exterior" autocomplete="off">
+      <div class="field"><label for="setup-address">Address</label>
+        <div class="row">
+          <input id="setup-address" type="text" placeholder="123 Street Rd, City NJ, 12345" autocomplete="off" autocapitalize="words">
+          <button id="addr-here" class="btn">📍 Here</button>
+        </div>
+        <div id="addr-hint" class="addr-hint" hidden></div>
+      </div>
+      <label class="field">Business or site name (optional)
+        <input id="setup-name" type="text" placeholder="e.g. Ocean County Mall" autocomplete="off">
       </label>
+      <div class="muted small" style="margin:-6px 0 14px">The survey is named "name - address", or just the address.</div>
 
       <div class="field">Fixture and pole styles for this site
         <div class="row">
-          <input id="setup-style-input" type="text" placeholder="e.g. Shoebox head" autocomplete="off">
+          <input id="setup-style-input" type="text" placeholder="30ft square pole, 2 head, MH, right angle arm" autocomplete="off">
           <button id="setup-style-add" class="btn">Add</button>
         </div>
         <div id="setup-styles" class="chips"></div>
-        <div class="muted small">You can add more styles during the survey.</div>
+        <div class="muted small">Size, heads or bulbs, bulb type, mounting. You can add more during the survey.</div>
       </div>
 
       <div class="field">Lots or zones (optional)

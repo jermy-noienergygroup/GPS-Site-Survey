@@ -262,6 +262,7 @@ details.review summary { font-weight: 600; padding: 6px 0; }
 .led-retro { background: #6b3fa0; color: #fff; }
 .mh { background: #0a2540; color: #fff; }
 .hps { background: #a84300; color: #fff; }
+.fluor, .tag.fluor { background: #9b1f5e; color: #fff; }
 .sc-lamp.other { background: #e3ebf2; color: var(--text); }
 .tag.led-bulb { background: #0b6b78; color: #fff; } .tag.led-retro { background: #6b3fa0; color: #fff; }
 .tag.mh { background: #0a2540; color: #fff; } .tag.hps { background: #a84300; color: #fff; }
@@ -285,3 +286,11 @@ details.review summary { font-weight: 600; padding: 6px 0; }
 .file-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .file-row span { flex: 1; min-width: 0; } .file-row b, .file-row small { display: block; } .file-row small { color: var(--muted); }
 .file-row .btn { min-width: 100px; }
+
+/* Address check */
+.addr-hint { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.addr-hint[hidden] { display: none; }
+.addr-hint span { flex: 1; } .addr-hint .btn { flex: none; }
+.addr-hint.ok { color: #1a6b2c; } .addr-hint.warn { color: #7a4800; } .addr-hint.ask { color: var(--text); }
+.tag.mount { background: #fff; border-color: #9fb0bf; } .tag.size { background: #ffe39a; }
+.field > .small { font-weight: 400; }

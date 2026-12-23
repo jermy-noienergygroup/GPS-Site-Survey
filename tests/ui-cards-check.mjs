@@ -14,6 +14,24 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.route(/^https:/, (r) => r.fulfill(r.request().url().endsWith('.js') ? { contentType: 'text/javascript', body: FAKE_L } : { contentType: 'text/css', body: '' }));
 await page.goto('http://localhost:8765/');
+// Address: a correction is offered, GPS fills in the closest one, and no service still works.
+let down = false;
+await page.route(/^https:\/\/geo\.nj\.gov/, (r) => {
+  if (down) return r.abort();
+  const back = r.request().url().includes('reverseGeocode');
+  return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(back
+    ? { address: { Match_addr: '2-98 Christopher Way, Eatontown, New Jersey, 07724', Address: '10 Christopher Way', City: 'Eatontown', Postal: '07724' } }
+    : { candidates: [{ score: 98.3, address: '38 Industrial Way East', attributes: { Addr_type: 'StreetAddress', StAddr: '38 Industrial Way East', City: 'Eatontown', Postal: '07724' } }] }) });
+});
+await page.click('#btn-new-project');
+await page.fill('#setup-address', '34-38 Industrial Wy E, Eatontown'); await page.press('#setup-address', 'Tab');
+await page.waitForSelector('#addr-use'); await page.fill('#setup-name', 'Test Plaza'); await page.screenshot({ path: '/tmp/shots5/8-address.png' });
+await page.click('#addr-use'); assert.equal(await page.inputValue('#setup-address'), '34-38 Industrial Way East, Eatontown NJ, 07724');
+await page.click('#addr-here'); await page.waitForSelector('#addr-hint.warn'); assert.equal(await page.inputValue('#setup-address'), '10 Christopher Way, Eatontown NJ, 07724');
+down = true; await page.fill('#setup-address', '5 Main St'); await page.press('#setup-address', 'Tab'); await page.waitForFunction(() => document.querySelector('#addr-hint').textContent.includes('right now'));
+await page.click('#setup-save'); assert.equal(await page.evaluate(() => window.__gss.cur.name), 'Test Plaza - 5 Main St');
+await page.click('#survey-menu'); await page.click('#m-setup'); assert.equal(await page.inputValue('#setup-name'), 'Test Plaza'); assert.equal(await page.inputValue('#setup-address'), '5 Main St');
+await page.click('#setup-delete'); await page.click('#dlg-ok');
 await page.click('#btn-new-project');
 await page.fill('#setup-name', 'Test site');
 await page.fill('#setup-style-input', '38ft Round Pole 2 Head LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', '25ft Square Pole MH'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Wall pack LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Knuckle flood LED'); await page.click('#setup-style-add'); await page.fill('#setup-style-input', 'Shoebox 400W MH'); await page.click('#setup-style-add');
@@ -54,7 +72,8 @@ await page.click('[data-move]'); await page.click('#move-done'); assert.deepEqua
 await page.click('[data-edit]'); assert.ok(await page.isVisible('#sheet')); await page.click('#ps-cancel');
 
 // Three kinds of job, to look at: mixed, many heights, many lamp types.
-const JOBS = { mixed: ['30ft square pole 2 head LED retrofit', '30ft square pole LED bulb post top 1 head', '15ft square pole LED bulb post top 1 head', 'LED Wallpacks', 'Knuckle flood LED', 'Shoebox LED bulb wall mount', 'Wallpack LED Bulb', 'Knuckle Flood MH'],
+const JOBS = { described: ['30ft square pole, 2 square head shoebox, MH, right angle arm', '8ft, 2bulb, fluorescent fixture, surface mount', '2x4, 3 bulb, fluorescent troffer, recessed', '15ft round pole, 1 head, HPS, post top', 'Shoebox, LED bulb, wall mount', '4ft, 2bulb, LED tube wrap, surface mount'],
+   mixed: ['30ft square pole 2 head LED retrofit', '30ft square pole LED bulb post top 1 head', '15ft square pole LED bulb post top 1 head', 'LED Wallpacks', 'Knuckle flood LED', 'Shoebox LED bulb wall mount', 'Wallpack LED Bulb', 'Knuckle Flood MH'],
   heights: ['15ft square pole MH', '20ft square pole MH', '25ft square pole MH', '30ft square pole MH', '30ft square pole 2 head MH', '38ft square pole 4 head MH'],
   lamps: ['25ft round pole LED', '25ft round pole LED bulb', '25ft round pole LED retrofit', '25ft round pole MH', '25ft round pole HPS', 'Wall pack LED', 'Wall pack HPS'] };
 await page.setViewportSize({ width: 390, height: 1000 });

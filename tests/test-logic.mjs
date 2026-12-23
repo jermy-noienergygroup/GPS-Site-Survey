@@ -1,5 +1,6 @@
 // Run with: TZ=America/New_York node tests/test-logic.mjs
 import assert from 'node:assert/strict';
+import { joinName, splitName, judge, hintFor } from '../js/address-check.js';
 import { cardInner, heightShade } from '../js/cards.js';
 import { readFileSync } from 'node:fs';
 import {
@@ -225,9 +226,9 @@ test('addStyle de-duplicates', () => {
 
 test('style cards: title says what it is, details move below', () => {
   const card = (name, meta = guessStyleMeta(name)) => { const c = styleCard({ name, ...meta }); return [c.title, c.lamp, ...c.details].join(' | '); };
-  assert.equal(card('38ft Round Pole 2 Head LED'), 'Round Pole | LED | 2 heads | 38ft');
+  assert.equal(card('38ft Round Pole 2 Head LED'), 'Round Pole | LED | 38ft | 2 heads');
   assert.equal(card('Wall pack MH'), 'Wall pack | MH');
-  assert.equal(card('Knuckle flood LED'), 'Knuckle | LED | Flood');
+  assert.equal(card('Knuckle flood LED'), 'Flood | LED | Knuckle');
   assert.equal(card('Flood'), 'Flood | ');
   assert.equal(card('LED flood light 150W'), 'Flood light | LED | 150W');
   assert.equal(card('2 Head MH Flood'), 'Flood | MH | 2 heads');
@@ -280,18 +281,52 @@ test('a survey from before the split is sorted out once, by name, and later choi
 });
 test('cards from a real survey', () => {
   const card = (name) => { const c = styleCard({ name, ...guessStyleMeta(name) }); return [c.title, c.lamp, ...c.details].join(' | '); };
-  assert.equal(card('15ft square pole LED bulb post top 1 head'), 'Square pole post top | LED bulb | 15ft');
-  assert.equal(card('30ft square pole 2 head LED retrofit'), 'Square pole | LED retrofit | 2 heads | 30ft');
+  assert.equal(card('15ft square pole LED bulb post top 1 head'), 'Square pole | LED bulb | 15ft | Post top');
+  assert.equal(card('30ft square pole 2 head LED retrofit'), 'Square pole | LED retrofit | 30ft | 2 heads');
   assert.equal(card('LED Wallpacks'), 'Wallpacks | LED');
-  assert.equal(card('Shoebox LED bulb wall mount'), 'Shoebox wall mount | LED bulb');
-  assert.equal(card('Knuckle Flood'), 'Knuckle |  | Flood');
-  assert.equal(card('Pole, square, 30ft, LED, 2 head'), 'Pole, square | LED | 2 heads | 30ft');
+  assert.equal(card('Shoebox LED bulb wall mount'), 'Shoebox | LED bulb | Wall mount');
+  assert.equal(card('Knuckle Flood'), 'Flood |  | Knuckle');
+  assert.equal(card('Pole, square, 30ft, LED, 2 head'), 'Pole, square | LED | 30ft | 2 heads');
 });
 test('cards keep one order and one color per height', () => {
   const text = (n) => cardInner(styleCard({ name: n, ...guessStyleMeta(n) })).replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
   assert.deepEqual(text('2 head 400W MH flood on 30ft round pole'), ['MH', 'On round pole', '30ft', '2 heads', '400W', 'Flood']);
   assert.deepEqual(text('Wall pack'), ['Bulb not set', 'Wall pack']);
   assert.deepEqual([12, 15, 20, 25, 30, 38].map(heightShade), [0, 1, 2, 3, 4, 4]);
+});
+
+test('fixtures described as size, heads or bulbs, bulb type, mounting', () => {
+  const card = (name) => { const c = styleCard({ name, ...guessStyleMeta(name) }); return [c.title, c.lamp, ...c.details].join(' | '); };
+  assert.equal(card('30ft square pole, 2 square head shoebox, MH, right angle arm'), 'Square pole, square shoebox | MH | 30ft | 2 heads | Right angle arm');
+  assert.equal(card('8ft, 2bulb, fluorescent fixture, surface mount'), 'Fixture | Fluorescent | 8ft | 2 bulbs | Surface mount');
+  assert.equal(card('2x4, 3 bulb, T8, recessed'), 'T8 | Fluorescent | 2x4 | 3 bulbs | Recessed');
+  assert.equal(card('4ft 2 bulb LED tube strip'), 'Tube strip | LED bulb | 4ft | 2 bulbs');
+  assert.equal(card('Recessed'), 'Recessed | ');
+});
+test('counts say bulbs when the name does', () => {
+  const q = newProject('B', ['8ft, 2bulb, fluorescent fixture, surface mount']);
+  q.pins.push({ id: 'b1', n: 1, kind: 'fixture', t: 1, lat: 40, lng: -74, acc: 3, lot: 'Main lot', items: [{ s: q.styles[0].id, q: 3 }], watt: '', height: '', cond: '', notes: '', photos: [], odd: null });
+  assert.match(summaryText(q), /3pcs, 8ft, 2bulb, fluorescent fixture, surface mount \(6 bulbs, 1 location\)/);
+});
+test('survey names: address, or name - address, and back', () => {
+  assert.equal(joinName('', '12 Main St, Lakewood NJ, 08701'), '12 Main St, Lakewood NJ, 08701');
+  assert.equal(joinName(' Ocean Mall ', '12 Main St'), 'Ocean Mall - 12 Main St');
+  for (const n of ['34-38 Industrial Wy E, Eatontown NJ 07724', 'Ocean Mall - 12 Main St', 'Ocean Mall exterior', '7-Eleven - 12 Main St', '7-Eleven', 'A - B - 12 Main St']) {
+    const p = splitName(n); assert.equal(joinName(p.site, p.address), n);
+  }
+  assert.deepEqual(splitName('34-38 Industrial Wy E, Eatontown'), { site: '', address: '34-38 Industrial Wy E, Eatontown' });
+  assert.deepEqual(splitName('7-Eleven - 12 Main St'), { site: '7-Eleven', address: '12 Main St' });
+});
+test('address check: confirms, corrects, keeps number ranges, and never guesses from a street alone', () => {
+  const c = (type, StAddr, City = 'Eatontown', Postal = '07724', score = 98) => ({ score, address: `${StAddr}, ${City}`, attributes: { Addr_type: type, StAddr, City, Postal } });
+  const hit = [c('StreetAddress', '38 Industrial Way East'), c('StreetName', 'Industrial Way East')];
+  assert.deepEqual(judge('38 Industrial Wy E, Eatontown NJ, 07724', hit).differs, false);
+  let r = judge('34-38 Industrial Way E, Eatontown NJ', hit);
+  assert.deepEqual([r.differs, r.suggestion], [true, '34-38 Industrial Way East, Eatontown NJ, 07724']);
+  assert.equal(judge(r.suggestion, hit).differs, false);
+  assert.equal(judge('999 Industrial Way E, Eatontown', [hit[1]]).status, 'street');
+  assert.equal(judge('1 Nowhere', [c('StreetAddress', '1 Now Ave', 'X', '08000', 60)]).status, 'missing');
+  assert.equal(hintFor({ status: 'unavailable' }).tone, 'none');
 });
 
 console.log(`\n${passed} tests passed`);

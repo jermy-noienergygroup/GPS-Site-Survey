@@ -644,7 +644,7 @@ function drawLegend(ctx, project, report, box, o) {
   heading('Fixtures');
   for (const s of report.rows) {
     const st = styleById(project, s.styleId);
-    const extra = [s.heads !== s.qty ? plural(s.heads, 'head') : '', s.pins !== s.qty ? plural(s.pins, 'location') : ''].filter(Boolean).join(', ');
+    const extra = [s.heads !== s.qty ? plural(s.heads, s.unit) : '', s.pins !== s.qty ? plural(s.pins, 'location') : ''].filter(Boolean).join(', ');
     swatch(dot(st ? st.color : '#777'), `${s.qty}pcs, ${s.name}`, extra);
   }
   next(0.5);
@@ -793,7 +793,7 @@ export async function buildMapPdf(project, { base = 'sat', photos = [], onProgre
   const rowsBlock = (rows) => {
     for (const r of rows) {
       bullet(rowLabel(r));
-      for (const x of r.byHeads) bullet(`${x.qty}pcs, ${plural(x.h, 'head')}`, 14);
+      for (const x of r.byHeads) bullet(`${x.qty}pcs, ${plural(x.h, r.unit)}`, 14);
       const unknown = r.qty - r.watts.reduce((a, x) => a + x.qty, 0);
       if (r.watts.length) {
         for (const w of r.watts) bullet(`${w.qty}pcs, ${w.w}`, 14);
